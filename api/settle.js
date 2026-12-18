@@ -22,6 +22,7 @@ const { kvPing, kvGet, kvGetDel, kvSet, kvSetNX, kvDel, kvSetPerm, kvZadd, kvZre
 // Pure pari-mutuel engine (spectator betting). All money math lives here so it is unit-tested
 // offline; this file only does auth, KV, and the on-chain transfers. See lib/betting.js.
 const BET = require('../lib/betting');
+const { claimDepositTx, releaseDepositTx, depositTooOld } = require('../lib/deptx');   // one deposit = one thing, platform-wide
 const PAYOUT = require('../lib/eventpayout');   // pure winner/amount planning (unit-tested offline)
 
 /*
@@ -93,6 +94,7 @@ function verifyPlayerSig(sig, ts, action, playerAddress, wagerLamports) {
 
 const CREATOR_WALLET  = '2ZLqQww5koLr2J7PU54UwA7yNX4DRmMHMLAQjm411E7a';
 const CREATOR_FEE_PCT = 0.10;
+const OB_FEE_PCT      = 0.10;   // Online Battles: the winner gets the pot minus 10% (owner, 2026-12-18)
 // ── Scheduled kill-scoring events ("Bounty Hour"). Only kills landed inside one of these UTC
 // windows, in a PAID lobby, accrue to the event board (evtk:<id> hash, field = killer wallet).
 // Kills come only from the GAME_SECRET-authed elim-lock below, so the board can't be client-inflated.
@@ -907,6 +909,7 @@ async function verifyBetDepositTx(txSig, walletAddress, lamports, escrowB58) {
     catch (_) { continue; } // transient RPC error — retry
     if (!tx) continue;      // not indexed yet — retry
     if (tx.meta && tx.meta.err) throw new Error('Deposit tx failed on-chain');
+    if (depositTooOld(tx)) throw new Error('Deposit tx is too old to use');   // see lib/deptx.js
     const keys = tx.transaction.message.accountKeys;
     const getKey = k => (typeof k === 'string' ? k : k.pubkey);
     const escrowIdx = keys.findIndex(k => getKey(k) === escrowB58);
@@ -2111,6 +2114,8 @@ module.exports = async function handler(req, res) {
       // Claim the deposit slot ONCE — a replay must not re-register liability.
       const claimed = await kvSetNX(key, JSON.stringify({ addr, sig, lamports }), 86400);
       if (!claimed) { clearTimeout(guard); done = true; return res.status(200).json({ ok: true, already: true }); }
+      const txOwner = 'cf:' + id + ':' + role + ':' + addr;
+      if (!(await claimDepositTx(sig, txOwner)).ok) { await kvDel(key).catch(() => {}); { clearTimeout(guard); done = true; return res.status(400).json({ ok: false, error: 'That deposit has already been used for something else.', retry: false }); } }
       try {
         const esc = getEscrow();
         await verifyBetDepositTx(sig, addr, lamports, esc.pubkeyB58);        // must have really landed in escrow
@@ -2119,6 +2124,7 @@ module.exports = async function handler(req, res) {
         return res.status(200).json({ ok: true });
       } catch (e) {
         await kvDel(key).catch(() => {});                                   // release so a real deposit can retry
+        await releaseDepositTx(sig, txOwner);
         clearTimeout(guard); done = true;
         return res.status(503).json({ error: (e && e.message) || 'deposit not verified', retry: true });
       }
@@ -2238,6 +2244,9 @@ module.exports = async function handler(req, res) {
       const key = 'bjdep:' + handId + ':' + addr;
       const claimed = await kvSetNX(key, JSON.stringify({ addr, sig, lamports }), 86400);   // claim ONCE — replays must not re-register liability
       if (!claimed) { clearTimeout(guard); done = true; return res.status(200).json({ ok: true, already: true }); }
+      // ...and the TRANSACTION once: the key above is per hand, so on its own one ante could buy every hand.
+      const txOwner = 'bj:' + handId + ':' + addr;
+      if (!(await claimDepositTx(sig, txOwner)).ok) { await kvDel(key).catch(() => {}); { clearTimeout(guard); done = true; return res.status(400).json({ ok: false, error: 'That deposit has already been used for something else.', retry: false }); } }
       try {
         const esc = getEscrow();
         await verifyBetDepositTx(sig, addr, lamports, esc.pubkeyB58);                        // must have really landed in escrow
@@ -2246,6 +2255,7 @@ module.exports = async function handler(req, res) {
         return res.status(200).json({ ok: true });
       } catch (e) {
         await kvDel(key).catch(() => {});                                                    // release so a real deposit can retry
+        await releaseDepositTx(sig, txOwner);
         clearTimeout(guard); done = true;
         /*
          * THREE DIFFERENT THINGS USED TO SHARE ONE 503, AND ONLY ONE OF THEM IS A FAULT.
@@ -2409,6 +2419,188 @@ module.exports = async function handler(req, res) {
         clearTimeout(guard); done = true;
         return res.status(200).json({ ok: true, push: false, pot, fee: feeTotal, share, winners, payouts: out, feeTx: feeSig });
       } finally { await kvDel('lock:bj:' + handId).catch(() => {}); }
+    }
+
+    // ── ONLINE BATTLES money (1v1 staked fights on the private game server; see ONLINE_BATTLES.md) ──────
+    // A copy of the blackjack actions above. The winner gets the pot minus OB_FEE_PCT (10%, owner's rule
+    // 2026-12-18), the fee going to CREATOR_WALLET in the SAME transaction; a fight nobody won refunds each
+    // stake in full with no fee. Same guarantees:
+    //   * a stake counts only once it is verified ON-CHAIN in escrow, registered once per battle+wallet, and
+    //     the same transaction can never fund a second battle (obsig: claim, which blackjack lacks);
+    //   * settle / refund are server-to-server only (GAME_SECRET HMAC), signed by the battles service after
+    //     the GAME SERVER — never a player's game — reported the result;
+    //   * the pot is the sum of the REGISTERED stakes, never a caller's claim, and both must be in;
+    //   * every send takes a pay flag first and marks it with the signature after; a send that may have
+    //     landed is NEVER retried (releasePayLock holds it and alerts the owner).
+    if (action === 'ob-deposit') {
+      const battleId = String(body.battleId || ''); const addr = String(body.address || '');
+      const sig = String(body.sig || ''); const lamports = Math.floor(Number(body.lamports) || 0);
+      if (!/^ob-[A-Za-z0-9-]{4,64}$/.test(battleId) || !addr || !sig || !(lamports > 0)) { clearTimeout(guard); done = true; return res.status(400).json({ error: 'battleId, address, sig, lamports required' }); }
+      const key = 'obdep:' + battleId + ':' + addr;
+      const txOwner = 'ob:' + battleId + ':' + addr;
+      const claimed = await kvSetNX(key, JSON.stringify({ addr, sig, lamports }), 604800);
+      if (!claimed) { clearTimeout(guard); done = true; return res.status(200).json({ ok: true, already: true }); }
+      if (!(await claimDepositTx(sig, txOwner)).ok) { await kvDel(key).catch(() => {}); { clearTimeout(guard); done = true; return res.status(400).json({ ok: false, error: 'That deposit has already been used for something else.', retry: false }); } }
+      try {
+        const esc = getEscrow();
+        await verifyBetDepositTx(sig, addr, lamports, esc.pubkeyB58);
+        await kvHincrby(BET_LEDGER, 'betLiability', lamports).catch(() => {});
+        clearTimeout(guard); done = true;
+        return res.status(200).json({ ok: true });
+      } catch (e) {
+        await kvDel(key).catch(() => {});
+        await releaseDepositTx(sig, txOwner);
+        clearTimeout(guard); done = true;
+        const msg = (e && e.message) || 'deposit not verified';
+        if (e && e.pending)            return res.status(202).json({ ok: false, pending: true, error: msg, retry: true });
+        if (/no Solana RPC answered/.test(msg)) return res.status(503).json({ ok: false, error: msg, retry: true });
+        return res.status(400).json({ ok: false, error: msg, retry: false });
+      }
+    }
+
+    if (action === 'ob-dep-status') {
+      const battleId = String(body.battleId || ''); const addr = String(body.address || '');
+      if (!battleId || !addr) { clearTimeout(guard); done = true; return res.status(400).json({ error: 'battleId, address required' }); }
+      const raw = await kvGet('obdep:' + battleId + ':' + addr);
+      const spent = raw ? await kvGet('obpaid:' + battleId + ':' + addr) : null;
+      let lamports = 0;
+      if (raw) { try { lamports = Math.floor(Number(JSON.parse(raw).lamports) || 0); } catch (_) {} }
+      clearTimeout(guard); done = true;
+      return res.status(200).json({ ok: true, registered: !!raw, consumed: !!spent, lamports });
+    }
+
+    // ob-settle {battleId, a, b, stake, winner|null, outcome?}
+    //   winner = a fighter  -> that fighter gets the pot minus 10%, the 10% to CREATOR_WALLET
+    //   winner null         -> nobody won fairly: each stake back in full
+    //   outcome 'forfeit'   -> BOTH fighters were caught cheating: nobody is paid, the whole pot goes to CREATOR_WALLET
+    if (action === 'ob-settle') {
+      const battleId = String(body.battleId || '');
+      const a = String(body.a || ''), b = String(body.b || ''), winner = body.winner ? String(body.winner) : '';
+      const forfeit = body.outcome === 'forfeit';
+      const stake = Math.floor(Number(body.stake) || 0);
+      const gts = Number(req.headers['x-game-ts'] || 0);
+      if (!battleId || !a || !b || a === b || !(stake > 0)) { clearTimeout(guard); done = true; return res.status(400).json({ error: 'battleId, a, b, stake required' }); }
+      if (forfeit && winner) { clearTimeout(guard); done = true; return res.status(400).json({ error: 'a forfeit has no winner' }); }
+      if (winner && winner !== a && winner !== b) { clearTimeout(guard); done = true; return res.status(400).json({ error: 'winner must be a fighter' }); }
+      if (!verifyGameProof(req, 'ob-settle:' + battleId + ':' + a + ':' + b + ':' + stake + ':' + (forfeit ? 'forfeit' : (winner || 'none')) + ':' + gts)) { clearTimeout(guard); done = true; return res.status(403).json({ error: 'Forbidden' }); }
+      const deps = {};
+      for (const w of [a, b]) { const raw = await kvGet('obdep:' + battleId + ':' + w); if (raw) deps[w] = JSON.parse(raw); }
+      // Both stakes must be registered and equal to the battle's stake, or nothing is paid by this route.
+      for (const w of [a, b]) {
+        if (!deps[w]) { clearTimeout(guard); done = true; return res.status(409).json({ error: 'stake not registered for ' + w.slice(0, 8), retry: false }); }
+        if (Math.floor(deps[w].lamports) < stake) { clearTimeout(guard); done = true; return res.status(409).json({ error: 'stake too small for ' + w.slice(0, 8), retry: false }); }
+      }
+      const lock = await kvSetNX('lock:ob:' + battleId, '1', 45);
+      if (!lock) { clearTimeout(guard); done = true; return res.status(429).json({ error: 'settlement in progress' }); }
+      try {
+        const esc = getEscrow();
+        // Each payee is paid at most once: the winner the whole pot (both registered stakes), or each
+        // fighter their own stake back. Pay flags are per battle+wallet, shared with ob-refund.
+        const pot = deps[a].lamports + deps[b].lamports;
+        const fee = winner ? Math.floor(pot * OB_FEE_PCT) : 0;
+        const plan = forfeit ? [{ to: CREATOR_WALLET, flag: 'house', amt: pot, fee: 0, clears: pot }]
+                   : winner ? [{ to: winner, amt: pot - fee, fee, clears: pot }]
+                            : [{ to: a, amt: deps[a].lamports, fee: 0, clears: deps[a].lamports },
+                               { to: b, amt: deps[b].lamports, fee: 0, clears: deps[b].lamports }];
+        const out = {};
+        const refuse = (why) => { clearTimeout(guard); done = true; return res.status(409).json({ ok: false, error: why, retry: false }); };
+        // The two ways a battle can end must never BOTH happen. Each fighter's pay flag says which one did:
+        //   'lost-to:<winner>'  their stake went into that winner's pot
+        //   'sig:…' / 'claimed:…'  their own stake was (or is being) returned, or as the winner, the pot paid
+        const fa = String((await kvGet('obpaid:' + battleId + ':' + a)) || '');
+        const fb = String((await kvGet('obpaid:' + battleId + ':' + b)) || '');
+        let loserFlagSetNow = false;
+        if (forfeit) {
+          for (const [w, f] of [[a, fa], [b, fb]]) {
+            if (f && f !== 'lost-to:house') return refuse('a stake in this battle was already returned or won; not forfeiting it');
+          }
+          for (const [w, f] of [[a, fa], [b, fb]]) {
+            if (!f && !(await kvSetNX('obpaid:' + battleId + ':' + w, 'lost-to:house', 604800))) return refuse('a stake changed state; try again');
+          }
+        } else if (winner) {
+          const loser = winner === a ? b : a;
+          const fl = loser === a ? fa : fb, fw = winner === a ? fa : fb;
+          if (fl && fl !== 'lost-to:' + winner) return refuse('the loser\'s stake was already returned or settled another way; not paying a pot');
+          if (fw && fl !== 'lost-to:' + winner) return refuse('the winner\'s stake was already returned; not paying a pot');
+          if (!fl) {
+            // Mark the loser's stake as spent BEFORE anything is sent: from here an ob-refund of it is impossible.
+            if (!(await kvSetNX('obpaid:' + battleId + ':' + loser, 'lost-to:' + winner, 604800))) return refuse('the loser\'s stake changed state; try again');
+            loserFlagSetNow = true;
+          }
+        } else if (fa.startsWith('lost-to:') || fb.startsWith('lost-to:')) {
+          return refuse('this battle already has a winner; not refunding it as a draw');
+        }
+        for (const p of plan) {
+          const fk = 'obpaid:' + battleId + ':' + (p.flag || p.to);
+          const c = await claimPayFlag(fk, 604800);
+          if (!c.claimed) {
+            if (!c.paid) { unresolvedPayFlag(fk, p.to, p.amt, 'ob:' + battleId); out[p.flag || p.to] = { unresolved: true, paid: false }; }
+            else out[p.flag || p.to] = { already: true };
+            continue;
+          }
+          const r = await wgPayWinnerAndFee(esc, p.to, p.amt, p.fee, winner ? 'ob-win' : 'ob-draw');
+          if (!r.ok) {
+            const retry = await releasePayLock(fk, r, 'ob:' + battleId + ':' + p.to.slice(0, 8));
+            if (retry && loserFlagSetNow) await kvDel('obpaid:' + battleId + ':' + (winner === a ? b : a)).catch(() => {});
+            clearTimeout(guard); done = true;
+            return res.status(retry ? 503 : 409).json({ retry, held: !retry,
+              error: (retry ? 'payout held: ' : 'payout UNRESOLVED — the transfer may already have been sent, so it will NOT be retried: ') + (r.reason || '') });
+          }
+          await markPayFlagPaid(fk, r.sig, 604800);
+          await kvHincrby(BET_LEDGER, 'betLiability', -p.clears).catch(() => {});
+          out[p.flag || p.to] = { sig: r.sig, lamports: p.amt, fee: p.fee, feeSent: r.feeSent || 0 };
+        }
+        clearTimeout(guard); done = true;
+        const unresolved = Object.values(out).some((o) => o.unresolved);
+        return res.status(unresolved ? 409 : 200).json({ ok: !unresolved, unresolved, retry: false, winner: winner || null, forfeit, pot, fee, payouts: out });
+      } finally { await kvDel('lock:ob:' + battleId).catch(() => {}); }
+    }
+
+    // ob-refund {battleId, address}: one stake back in full — a challenge cancelled or never accepted, or a
+    // battle that never started. Only for a registered stake that was not already paid out or lost.
+    if (action === 'ob-refund') {
+      const battleId = String(body.battleId || ''); const addr = String(body.address || '');
+      if (!battleId || !addr) { clearTimeout(guard); done = true; return res.status(400).json({ error: 'battleId, address required' }); }
+      const gts = Number(req.headers['x-game-ts'] || 0);
+      if (!verifyGameProof(req, 'ob-refund:' + battleId + ':' + addr + ':' + gts)) { clearTimeout(guard); done = true; return res.status(403).json({ error: 'Forbidden' }); }
+      const raw = await kvGet('obdep:' + battleId + ':' + addr);
+      if (!raw) { clearTimeout(guard); done = true; return res.status(404).json({ error: 'no deposit on record' }); }
+      const d = JSON.parse(raw);
+      const fk = 'obpaid:' + battleId + ':' + addr;
+      // Same lock as ob-settle, so a refund and a payout of one battle can never run at the same moment.
+      if (!(await kvSetNX('lock:ob:' + battleId, '1', 45))) { clearTimeout(guard); done = true; return res.status(429).json({ error: 'settlement in progress', retry: true }); }
+      const c = await claimPayFlag(fk, 604800);
+      if (!c.claimed) {
+        await kvDel('lock:ob:' + battleId).catch(() => {});
+        clearTimeout(guard); done = true;
+        if (!c.paid) {
+          unresolvedPayFlag(fk, addr, d.lamports, 'ob-refund:' + battleId);
+          return res.status(409).json({ ok: false, unresolved: true, retry: false, error: 'A previous attempt never completed — flagged for the operator; do not retry.' });
+        }
+        if (c.value.startsWith('lost-to:')) return res.status(409).json({ ok: false, lost: true, retry: false, error: 'this stake was lost in the battle; nothing to refund' });
+        return res.status(200).json({ ok: true, already: true });
+      }
+      await kvDel('lock:ob:' + battleId).catch(() => {});
+      let payAttempted = false;
+      try {
+        const esc = getEscrow();
+        payAttempted = true;
+        const r = await wgPayWinnerAndFee(esc, d.addr, d.lamports, 0, 'ob-refund');
+        if (!r.ok) {
+          const retry = await releasePayLock(fk, r, 'ob-refund:' + battleId + ':' + String(addr).slice(0, 8));
+          clearTimeout(guard); done = true;
+          return res.status(retry ? 503 : 409).json({ retry, held: !retry,
+            error: (retry ? 'refund held: ' : 'refund UNRESOLVED — the transfer may already have been sent, so it will NOT be retried: ') + (r.reason || '') });
+        }
+        await markPayFlagPaid(fk, r.sig, 604800);
+        await kvHincrby(BET_LEDGER, 'betLiability', -d.lamports).catch(() => {});
+        clearTimeout(guard); done = true;
+        return res.status(200).json({ ok: true, tx: r.sig });
+      } catch (e) {
+        const retry = await releasePayLock(fk, { mayHavePaid: payAttempted, reason: (e && e.message) || 'threw' }, 'ob-refund:' + battleId);
+        clearTimeout(guard); done = true;
+        return res.status(500).json({ error: (e && e.message) || 'refund failed', retry, held: !retry });
+      }
     }
 
     // bj-refund: a seat's ante is returned 100% (no fee) — e.g. a table breaks up before the hand deals,
@@ -2936,9 +3128,11 @@ module.exports = async function handler(req, res) {
       // and is told so, rather than being quietly issued a duplicate entry off one payment.
       const txLock = await kvSetNX('karttx:' + txSig, addr + ':' + lobbyId, 6 * 60 * 60);
       if (!txLock) { clearTimeout(guard); done = true; return res.status(409).json({ error: 'that deposit has already been used' }); }
+      const txOwner = 'kart:' + lobbyId + ':' + addr;
+      if (!(await claimDepositTx(txSig, txOwner)).ok) { await kvDel('karttx:' + txSig).catch(() => {}); clearTimeout(guard); done = true; return res.status(409).json({ error: 'that deposit has already been used' }); }
 
       const price = await solUsdQuick();
-      if (!(price > 0)) { await kvDel('karttx:' + txSig).catch(() => {}); clearTimeout(guard); done = true;
+      if (!(price > 0)) { await kvDel('karttx:' + txSig).catch(() => {}); await releaseDepositTx(txSig, txOwner); clearTimeout(guard); done = true;
         return res.status(503).json({ error: 'no SOL price right now — try again', retry: true }); }
       // Round DOWN what we demand, so a cent of price drift between quote and payment cannot reject a
       // deposit the player made in good faith.
@@ -2950,6 +3144,7 @@ module.exports = async function handler(req, res) {
         // Release the lock: an unconfirmed deposit must be retryable with the SAME signature, or a
         // player whose RPC was merely slow would be permanently unable to use the money they sent.
         await kvDel('karttx:' + txSig).catch(() => {});
+        await releaseDepositTx(txSig, txOwner);
         clearTimeout(guard); done = true;
         return res.status(400).json({ error: String((e && e.message) || 'deposit not verified'), retry: true });
       }
@@ -3086,7 +3281,10 @@ module.exports = async function handler(req, res) {
       const txSig = body.txSig;
       if (!txSig) { clearTimeout(guard); done = true; return res.status(400).json({ error: 'txSig required' }); }
       if (await kvGet('wgtx:' + txSig) !== null) { clearTimeout(guard); done = true; return res.status(400).json({ error: 'Deposit already used' }); }
-      await verifyBetDepositTx(txSig, creator, stake, esc.pubkeyB58);
+      const txOwner = 'wgc:' + creator;
+      if (!(await claimDepositTx(txSig, txOwner)).ok) { clearTimeout(guard); done = true; return res.status(400).json({ error: 'Deposit already used' }); }
+      try { await verifyBetDepositTx(txSig, creator, stake, esc.pubkeyB58); }
+      catch (e) { await releaseDepositTx(txSig, txOwner); throw e; }
       await kvSet('wgtx:' + txSig, '1', WG_PAY_LOCK_TTL);
 
       const id = 'w' + now.toString(36) + Math.random().toString(36).slice(2, 8);
@@ -3193,8 +3391,11 @@ module.exports = async function handler(req, res) {
         const w = await wgLoad(wid);
         if (!w) { clearTimeout(guard); done = true; return res.status(404).json({ error: 'wager not found' }); }
         if (await kvGet('wgtx:' + txSig) !== null) { clearTimeout(guard); done = true; return res.status(400).json({ error: 'Deposit already used' }); }
+        const txOwner = 'wga:' + wid + ':' + taker;
+        if (!(await claimDepositTx(txSig, txOwner)).ok) { clearTimeout(guard); done = true; return res.status(400).json({ error: 'Deposit already used' }); }
         // The deposit is real regardless of whether the match still stands — verify it first.
-        await verifyBetDepositTx(txSig, taker, w.stakeLamports, esc.pubkeyB58);
+        try { await verifyBetDepositTx(txSig, taker, w.stakeLamports, esc.pubkeyB58); }
+        catch (e) { await releaseDepositTx(txSig, txOwner); throw e; }
         await kvSet('wgtx:' + txSig, '1', WG_PAY_LOCK_TTL);
 
         const now = Date.now();
@@ -3967,4 +4168,6 @@ module.exports.postBetSlipToDiscord = postBetSlipToDiscord;
  * hold it), and wgPayOne owns the classification that decision reads. A test that reimplemented either
  * would have gone green through the whole recruiter double-payment. `_payInternals` is a test seam and
  * nothing else calls it. */
+// The escrow's PUBLIC address only (Online Battles tells the page where to send a stake). Never the key.
+module.exports.escrowAddress = () => { try { return getEscrow().pubkeyB58; } catch (_) { return ''; } };
 module.exports._payInternals = { settleBounty, wgPayOne, wgPayWinnerAndFee, sendAndConfirm, releasePayLock, throwProvesUnpaid };

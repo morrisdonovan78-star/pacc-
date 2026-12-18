@@ -7,6 +7,7 @@
 const nacl   = require('tweetnacl');
 const crypto = require('crypto');
 const { kvGet, kvSet, kvSetNX, kvDel, kvSetPerm, kvZadd, kvZrem, kvHincrby, kvIncrby, kvHget, kvHset, kvLpush, kvLtrim } = require('../lib/kv');
+const { claimDepositTx, releaseDepositTx, depositTooOld } = require('../lib/deptx');
 
 // Game token — HMAC-signed proof of payment for the Socket.io game server.
 // Format matches server.js makeGameToken() so the server can validate it.
@@ -388,6 +389,7 @@ async function verifyWagerTx(txSig, walletAddress, wagerLamports) {
       const tx = await rpcCallFound('getTransaction', [txSig, { encoding: 'json', commitment: 'confirmed', maxSupportedTransactionVersion: 0 }]);
       if (!tx) continue; // genuinely not indexed on ANY node yet — retry
       if (tx.meta && tx.meta.err) throw new Error('Transaction failed on-chain');
+      if (depositTooOld(tx)) throw new Error('Transaction failed: too old to use as a deposit');   // lib/deptx.js
 
       const keys = tx.transaction.message.accountKeys;
       const getKey = k => (typeof k === 'string' ? k : k.pubkey);
@@ -601,8 +603,15 @@ module.exports = async function handler(req, res) {
       });
     }
 
+    // One deposit pays for one thing across the whole platform (lib/deptx.js): this game's own txKey above
+    // expires after 24h and cannot see the other games.
+    const txOwner = 'join:' + lobbyId + ':' + walletAddress;
+    if (!(await claimDepositTx(txSig, txOwner)).ok) {
+      return res.status(400).json({ error: 'That deposit has already been used. If a join failed you were refunded — start a new game.', stale: true });
+    }
     // On-chain tx proves they actually paid
-    await verifyWagerTx(txSig, walletAddress, lamps);
+    try { await verifyWagerTx(txSig, walletAddress, lamps); }
+    catch (e) { await releaseDepositTx(txSig, txOwner); throw e; }
 
     // Store replay guard (24h) before the wager entry so even a partial failure blocks replay.
     // It records WHO paid and WHEN, because the re-presentation branch above has to tell an

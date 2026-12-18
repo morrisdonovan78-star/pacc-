@@ -1,0 +1,520 @@
+-- Online Battles, server side. THIS is the only place a fight's result comes from: neither player's game can
+-- report a win. The backend on the same box talks to it through two files in this resource's folder:
+--   data/commands.json  (written by the backend)  the battles to run: who, and their internet address
+--   data/state.json     (written here)            who is on the server, each battle's progress, finished results
+-- No key or secret is ever needed here: paying is the backend's job, from what this file says.
+--
+-- A round is WON only when ALL of these hold for the death that ends it:
+--   * the dead player is one of the two fighters, inside the fight's private routing bucket;
+--   * the server's own hit records (weaponDamageEvent, capped by vimp_pvp's damage/rate/range limits) show the
+--     opponent did at least Battles.killMinDamage to them this life, with the fight weapon;
+--   * the winner was never flagged (outside the circle too long, teleporting, another weapon, god mode).
+-- A death without that proof wins nothing. Anything that looks like cheating loses the cheater the fight; if the
+-- server cannot tell who is at fault, nobody is paid and both are refunded.
+
+local RES = GetCurrentResourceName()
+local B = Battles
+local battles = {}        -- id -> battle
+local order = {}          -- ids in the order they arrived
+local results = {}        -- id -> result, kept until the backend acknowledges it
+local acked = {}          -- ids whose result the backend has taken
+local nextBucket = 7001
+local seq = 0
+
+local function now() return GetGameTimer() end
+local function log(fmt, ...) print(('[battles] ' .. fmt):format(...)) end
+local function ipOf(id)
+    local ep = GetPlayerEndpoint(id) or ''
+    return (tostring(ep):match('^%[?([%x%.:]+)%]?:%d+$') or tostring(ep)):lower()
+end
+local function dist(a, b)
+    if not a or not b then return 1e9 end
+    local dx, dy, dz = a.x - b.x, a.y - b.y, a.z - b.z
+    return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+local function posOf(id)
+    if not DoesEntityExist(id) then return nil end
+    local p = GetEntityCoords(GetPlayerPed(id))
+    if not p or (p.x == 0.0 and p.y == 0.0 and p.z == 0.0) then return nil end
+    return { x = p.x, y = p.y, z = p.z }
+end
+local function tell(id, text)
+    if id then TriggerClientEvent('chat:addMessage', id, { args = { 'BATTLE', text } }) end
+end
+local function sideOf(bt, id)
+    if bt.a.id == id then return 'a' end
+    if bt.b.id == id then return 'b' end
+end
+local function other(side) return side == 'a' and 'b' or 'a' end
+
+-- Which online player is fighter `f`? Their fight name is secret (made from the one-time ticket their PC app
+-- claimed), and when the link saw their internet address the address must match too.
+local function findFighter(f)
+    for _, s in ipairs(GetPlayers()) do
+        local id = tonumber(s)
+        if GetPlayerName(id) == f.name and (f.ip == '' or ipOf(id) == f.ip) then return id end
+    end
+end
+local function fighterIds()
+    local ids = {}
+    for _, bt in pairs(battles) do
+        if bt.a.id then ids[bt.a.id] = bt end
+        if bt.b.id then ids[bt.b.id] = bt end
+    end
+    return ids
+end
+
+-- ---- finishing ---------------------------------------------------------------------------------------------
+local function release(bt)
+    for _, side in ipairs({ 'a', 'b' }) do
+        local id = bt[side].id
+        if id and GetPlayerName(id) then
+            SetPlayerRoutingBucket(id, 0)
+            TriggerClientEvent('battles:over', id, bt.result)
+        end
+    end
+end
+
+-- outcome: 'win' (winner = 'a'|'b'), 'refund' (nobody is paid, both get their stake back),
+--          'forfeit' (BOTH broke the rules: nobody is paid, the whole pot goes to the house)
+local function finish(bt, outcome, winner, reason)
+    if bt.phase == 'done' then return end
+    bt.phase = 'done'
+    bt.result = { id = bt.id, outcome = outcome, winner = winner, reason = reason, score = { bt.score.a, bt.score.b },
+                  rounds = bt.rounds, flags = bt.flags, players = { a = bt.a.name, b = bt.b.name } }
+    results[bt.id] = bt.result
+    log('%s finished: %s %s (%s) score %d-%d', bt.id, outcome, tostring(winner and bt[winner].name or '-'), reason,
+        bt.score.a, bt.score.b)
+    for _, side in ipairs({ 'a', 'b' }) do
+        local id = bt[side].id
+        if outcome == 'win' then
+            tell(id, side == winner and ('You WON the battle %d-%d. Your winnings are being sent to your wallet.'):format(bt.score[side], bt.score[other(side)])
+                or ('You lost the battle (%s).'):format(reason))
+        elseif outcome == 'forfeit' then
+            tell(id, 'Both players broke the rules (' .. reason .. '). Nobody is paid.')
+        else
+            tell(id, ('No winner (%s). Both stakes are refunded.'):format(reason))
+        end
+    end
+    release(bt)
+end
+
+-- A fighter caught breaking the rules loses the whole fight and the other wins it. The verdict waits
+-- Battles.judgeSeconds first: if the other fighter is caught too in that time, NOBODY is paid (forfeit).
+-- While judging, deaths and rounds count for nothing, so a cheater cannot win a round in those seconds.
+local function cheat(bt, side, what)
+    if bt.phase == 'done' then return end
+    bt.flags[#bt.flags + 1] = { side = side, name = bt[side].name, what = what, t = now() - bt.started }
+    log('%s: %s flagged: %s', bt.id, bt[side].name, what)
+    bt.cheaters = bt.cheaters or {}
+    if bt.cheaters[side] then return end
+    bt.cheaters[side] = what
+    if bt.cheaters[other(side)] then
+        return finish(bt, 'forfeit', nil, bt.a.name .. ': ' .. bt.cheaters.a .. '; ' .. bt.b.name .. ': ' .. bt.cheaters.b)
+    end
+    if bt.phase ~= 'judging' then
+        bt.phaseBeforeJudging = bt.phase
+        bt.phase = 'judging'
+        for _, s in ipairs({ 'a', 'b' }) do
+            if bt[s].id then TriggerClientEvent('battles:freeze', bt[s].id, true) end
+        end
+        SetTimeout(B.judgeSeconds * 1000, function()
+            if bt.phase ~= 'judging' then return end
+            local c = bt.cheaters
+            if c.a and c.b then return finish(bt, 'forfeit', nil, bt.a.name .. ': ' .. c.a .. '; ' .. bt.b.name .. ': ' .. c.b) end
+            local bad = c.a and 'a' or 'b'
+            finish(bt, 'win', other(bad), bt[bad].name .. ' broke the rules: ' .. c[bad])
+        end)
+    end
+end
+local function live(bt) return bt.phase == 'fighting' or bt.phase == 'countdown' end
+
+-- ---- rounds -------------------------------------------------------------------------------------------------
+local function startRound(bt)
+    bt.round = bt.round + 1
+    bt.phase = 'countdown'
+    bt.roundStarted = now()
+    bt.live = { a = { dmgTaken = 0, fromOpp = 0, hits = {}, outside = nil, last = nil, warned = false },
+                b = { dmgTaken = 0, fromOpp = 0, hits = {}, outside = nil, last = nil, warned = false } }
+    for i, side in ipairs({ 'a', 'b' }) do
+        local sp = B.arena.spawns[i]
+        TriggerClientEvent('battles:round', bt[side].id, {
+            id = bt.id, round = bt.round, spawn = sp, center = B.arena.center, radius = B.arena.radius,
+            weapon = B.weapon, ammo = B.ammo, countdown = B.countdownSeconds,
+            me = bt.score[side], them = bt.score[other(side)], opponent = bt[other(side)].name,
+        })
+    end
+    -- Positions are only checked once both have been moved and frozen; the countdown covers the move.
+    SetTimeout((B.countdownSeconds + 2) * 1000, function()
+        if bt.phase == 'countdown' then bt.phase = 'fighting'; bt.fightFrom = now() end
+    end)
+    log('%s round %d (%d-%d)', bt.id, bt.round, bt.score.a, bt.score.b)
+end
+
+local function endRound(bt, winner, why)
+    bt.rounds[#bt.rounds + 1] = { n = bt.round, winner = winner, why = why,
+        hits = { a = bt.live.a.hits, b = bt.live.b.hits } }
+    if winner then bt.score[winner] = bt.score[winner] + 1 end
+    for _, side in ipairs({ 'a', 'b' }) do
+        tell(bt[side].id, winner and ((side == winner and 'Round won' or 'Round lost') .. (' (%s). %d-%d'):format(why, bt.score[side], bt.score[other(side)]))
+            or ('Round %d: nobody wins it (%s).'):format(bt.round, why))
+    end
+    if winner and bt.score[winner] >= B.roundsToWin then return finish(bt, 'win', winner, 'won ' .. bt.score[winner] .. '-' .. bt.score[other(winner)]) end
+    if bt.round >= B.maxRounds then return finish(bt, 'refund', nil, 'no winner after ' .. bt.round .. ' rounds') end
+    bt.phase = 'between'
+    SetTimeout(4000, function() if bt.phase == 'between' and not bt.waitReady then startRound(bt) end end)
+end
+
+
+-- ---- the server's own evidence --------------------------------------------------------------------------------
+-- Every hit the server accepted (vimp_pvp has already capped its damage, rate and range on top of these).
+local function firstNumber(...)
+    for _, v in ipairs({ ... }) do if tonumber(v) then return tonumber(v) end end
+end
+local function judging(bt) return bt.phase == 'judging' end
+AddEventHandler('weaponDamageEvent', function(sender, data)
+    local from = tonumber(sender) or tonumber(source)
+    data = type(data) == 'table' and data or {}
+    local target = firstNumber(data.hitGlobalId, type(data.hitGlobalIds) == 'table' and data.hitGlobalIds[1] or nil,
+        data.target, data.victim, data.targetId)
+    local dmg = firstNumber(data.weaponDamage, data.damage, data.amount) or 0
+    local weapon = firstNumber(data.weaponType, data.weapon, data.weaponHash)
+    if B.debug then log('hit raw from=%s data=%s', tostring(from), json.encode(data)) end
+    local ids = fighterIds()
+    local bt = (from and ids[from]) or (target and ids[target])
+    if not bt or not (live(bt) or judging(bt)) then return end
+    local fs, ts = sideOf(bt, from), sideOf(bt, target)
+    if fs then
+        -- Checks on the SHOOTER, whatever they hit.
+        if bt.phase == 'countdown' then return cheat(bt, fs, 'fired during the countdown') end
+        if weapon and weapon ~= 0 and weapon ~= B.weapon then return cheat(bt, fs, ('hit with another weapon (0x%X)'):format(weapon)) end
+        if dmg > B.maxHitDamage then return cheat(bt, fs, ('one hit did %d damage (the fight gun does at most %d)'):format(dmg, B.maxHitDamage)) end
+        local S = bt.shots[fs]
+        local t = now()
+        S[#S + 1] = t
+        while #S > 0 and t - S[1] > 1000 do table.remove(S, 1) end
+        if #S > B.maxHitsPerSecond then return cheat(bt, fs, ('%d hits in one second'):format(#S)) end
+        if ts and ts ~= fs then
+            local d = dist(posOf(bt[fs].id), posOf(bt[ts].id))
+            if d < 1e8 and d > B.maxHitMetres then return cheat(bt, fs, ('hit from %.0f m away'):format(d)) end
+        end
+    end
+    if not ts or not bt.live then return end
+    local L = bt.live[ts]
+    L.dmgTaken = L.dmgTaken + dmg
+    if fs == other(ts) then
+        L.fromOpp = L.fromOpp + dmg
+        L.hits[#L.hits + 1] = { t = now() - bt.roundStarted, dmg = dmg, w = weapon }
+    elseif not fs then
+        bt.flags[#bt.flags + 1] = { side = ts, what = 'hit by a player outside the fight', t = now() - bt.started }
+        bt.outsideHit = true
+    end
+    if L.dmgTaken >= B.godModeDamage then return cheat(bt, ts, 'took ' .. L.dmgTaken .. ' damage without dying') end
+end)
+
+-- The weapon each player holds, as the server sees it. Empty hands and the fight gun are the only allowed ones.
+AddEventHandler('playerWeaponChanged', function(a1, a2)
+    local id, weapon = tonumber(source), nil
+    if B.debug then log('weapon raw src=%s %s %s', tostring(source), tostring(a1), tostring(a2)) end
+    if not id or id == 0 then id, weapon = tonumber(a1), tonumber(a2) else weapon = tonumber(a1) end
+    local bt = id and fighterIds()[id]
+    if not bt or not (live(bt) or judging(bt)) then return end
+    if weapon and weapon ~= 0 and weapon ~= B.weapon then
+        cheat(bt, sideOf(bt, id), ('held another weapon (0x%X)'):format(weapon))
+    end
+end)
+
+-- A death. Only the server's records decide what it means; while a cheat is being judged, deaths count for nothing.
+AddEventHandler('playerDied', function(...)
+    local id = tonumber(source)
+    if B.debug then log('died raw src=%s args=%s', tostring(source), json.encode({ ... })) end
+    local bt = id and fighterIds()[id]
+    if not bt or not live(bt) then return end
+    local dead = sideOf(bt, id)
+    local opp = other(dead)
+    local L = bt.live[dead]
+    if bt.phase == 'countdown' then
+        return endRound(bt, nil, bt[dead].name .. ' died before the round began')
+    end
+    if bt.outsideHit then
+        bt.outsideHit = false
+        return endRound(bt, nil, 'someone outside the fight interfered')
+    end
+    if L.fromOpp >= B.killMinDamage and #L.hits > 0 then
+        return endRound(bt, opp, ('killed by %s, %d damage in %d hits'):format(bt[opp].name, L.fromOpp, #L.hits))
+    end
+    -- Died with no real hits from the opponent (a fall, a suicide, an explosion): nobody wins the round.
+    bt.selfDeaths[dead] = bt.selfDeaths[dead] + 1
+    if bt.selfDeaths[dead] >= B.selfDeathsToLose then
+        return finish(bt, 'win', opp, bt[dead].name .. ' died without being shot ' .. bt.selfDeaths[dead] .. ' times')
+    end
+    endRound(bt, nil, bt[dead].name .. ' died without being shot')
+end)
+
+-- ---- connections --------------------------------------------------------------------------------------------
+local function licenseOf(id)
+    for _, ident in ipairs(GetPlayerIdentifiers(id) or {}) do
+        local l = tostring(ident):match('^license:(.+)$')
+        if l then return l end
+    end
+end
+-- Someone using a fighter's name from another internet address is not let in while that fight runs.
+AddEventHandler('playerConnecting', function(name, setKickReason, deferrals)
+    for _, bt in pairs(battles) do
+        if bt.phase ~= 'done' then
+            for _, side in ipairs({ 'a', 'b' }) do
+                local f = bt[side]
+                if f.name == name and ((f.ip ~= '' and ipOf(source) ~= f.ip) or f.id) then
+                    setKickReason('That name is already in an Online Battle. Use your own name.')
+                    CancelEvent()
+                    log('refused %s from another address during %s', name, bt.id)
+                    return
+                end
+            end
+        end
+    end
+end)
+
+AddEventHandler('playerDropped', function()
+    local id = tonumber(source)
+    local bt = id and fighterIds()[id]
+    if not bt or bt.phase == 'done' then return end
+    local side = sideOf(bt, id)
+    bt[side].id = nil
+    bt[side].goneAt = now()
+    log('%s: %s left the server', bt.id, bt[side].name)
+    tell(bt[other(side)].id, bt[side].name .. ' left. They have ' .. B.reconnectSeconds .. ' seconds to come back.')
+end)
+
+RegisterNetEvent('battles:ready', function()
+    local id = tonumber(source)
+    local bt = id and fighterIds()[id]
+    if bt then bt[sideOf(bt, id)].ready = true end
+end)
+
+-- ---- the loop -----------------------------------------------------------------------------------------------
+local function inVehicle(id)
+    if not IsPedInAnyVehicle then return false end
+    local ok, r = pcall(IsPedInAnyVehicle, GetPlayerPed(id), false)
+    return ok and r and r ~= 0
+end
+
+-- Position checks for one fighter, every half second while a round runs (and while a cheat is judged).
+local function watch(bt, side, t)
+    local f, L = bt[side], bt.live and bt.live[side]
+    if not L or not f.id then return end
+    local p = posOf(f.id)
+    if not p then return end
+    if inVehicle(f.id) then return cheat(bt, side, 'got into a vehicle') end
+    if L.last and dist(p, L.last) > B.teleportMetres then return cheat(bt, side, ('moved %.0f m in half a second'):format(dist(p, L.last))) end
+    -- Running speed, flat ground only (a fall is vertical): averaged over the last 2 seconds.
+    L.trail = L.trail or {}
+    L.trail[#L.trail + 1] = { t = t, x = p.x, y = p.y }
+    while #L.trail > 1 and t - L.trail[1].t > 2000 do table.remove(L.trail, 1) end
+    local first = L.trail[1]
+    if t - first.t >= 1500 then
+        local dx, dy = p.x - first.x, p.y - first.y
+        local v = math.sqrt(dx * dx + dy * dy) / ((t - first.t) / 1000)
+        if v > B.maxRunSpeed then return cheat(bt, side, ('ran at %.0f m/s'):format(v)) end
+    end
+    L.last = p
+    if bt.phase == 'countdown' then
+        -- Frozen for the count: once placed, nobody may walk off their spot before FIGHT.
+        if t - bt.roundStarted > 1500 then
+            L.frozenAt = L.frozenAt or p
+            if dist(p, L.frozenAt) > B.countdownMoveMetres then return cheat(bt, side, 'moved during the countdown') end
+        end
+        return
+    end
+    if dist(p, B.arena.center) > B.arena.radius then
+        L.outside = L.outside or t
+        if not L.warned then L.warned = true; TriggerClientEvent('battles:warn', f.id, B.outsideGraceSeconds) end
+        if t - L.outside > B.outsideGraceSeconds * 1000 then return cheat(bt, side, 'left the fight area') end
+    else
+        L.outside, L.warned = nil, false
+    end
+end
+
+local function tick(bt)
+    local t = now()
+    if bt.phase == 'done' then return end
+    -- Who is here (a rejoin gets a new server id). The game install's license is pinned at first sight, so
+    -- nobody else can take a fighter's place mid-fight even from the same address.
+    for _, side in ipairs({ 'a', 'b' }) do
+        local f = bt[side]
+        if not f.id then
+            local id = findFighter(f)
+            if id then
+                local lic = licenseOf(id)
+                if f.license and lic and lic ~= f.license then
+                    DropPlayer(id, 'You are not the player who joined this Online Battle.')
+                    log('%s: dropped %s, another game install than the fighter', bt.id, f.name)
+                else
+                    f.license = f.license or lic
+                    local cameBack = f.goneAt ~= nil
+                    f.id, f.goneAt, f.ready = id, nil, false
+                    SetPlayerRoutingBucket(id, bt.bucket)
+                    TriggerClientEvent('battles:hello', id, { id = bt.id, opponent = bt[other(side)].name })
+                    log('%s: %s is here (id %d)', bt.id, f.name, id)
+                    -- Back in the middle of a round: that round counts for nobody, and a fresh one starts once both are ready.
+                    if cameBack and live(bt) then
+                        bt.waitReady = true
+                        endRound(bt, nil, f.name .. ' reconnected')
+                        if bt.phase == 'done' then return end
+                        bt.phase = 'between'
+                    end
+                end
+            end
+        end
+    end
+    -- Anyone else who wandered into the fight's private world is sent back out.
+    for _, s in ipairs(GetPlayers()) do
+        local id = tonumber(s)
+        if GetPlayerRoutingBucket(id) == bt.bucket and id ~= bt.a.id and id ~= bt.b.id then
+            SetPlayerRoutingBucket(id, 0)
+            log('%s: moved outsider %s out of the fight', bt.id, tostring(GetPlayerName(id)))
+        end
+    end
+    if bt.phase == 'judging' then
+        for _, side in ipairs({ 'a', 'b' }) do watch(bt, side, t) end
+        return
+    end
+    if bt.phase == 'waiting' then
+        if t - bt.started > B.showUpSeconds * 1000 then
+            return finish(bt, 'refund', nil, 'both players were not on the server in time')
+        end
+        -- The countdown needs BOTH fighters on the server, in the world, and with a clean game-file report.
+        local files = not B.requireFileCheck or (bt.filesOk and bt.filesOk.a and bt.filesOk.b)
+        if bt.a.id and bt.b.id and bt.a.ready and bt.b.ready and not files and not bt.toldFiles then
+            bt.toldFiles = true
+            tell(bt.a.id, 'Checking both games for mods before the fight…'); tell(bt.b.id, 'Checking both games for mods before the fight…')
+        end
+        if bt.a.id and bt.b.id and bt.a.ready and bt.b.ready and files then
+            bt.bothSince = bt.bothSince or t
+            if t - bt.bothSince > 3000 then startRound(bt) end
+        else
+            bt.bothSince = nil
+        end
+        return
+    end
+    -- A fighter gone too long loses; while one is away the fight waits.
+    for _, side in ipairs({ 'a', 'b' }) do
+        local f = bt[side]
+        if not f.id then
+            if f.goneAt and t - f.goneAt > B.reconnectSeconds * 1000 then
+                return finish(bt, 'win', other(side), f.name .. ' left the fight')
+            end
+            return
+        end
+    end
+    if bt.phase == 'between' then
+        -- After a reconnect the next round waits until the returning game is in the world again.
+        if bt.waitReady and bt.a.ready and bt.b.ready then bt.waitReady = nil; startRound(bt) end
+        return
+    end
+    if not live(bt) then return end
+    if bt.phase == 'fighting' and t - bt.roundStarted > (B.roundSeconds + B.countdownSeconds + 2) * 1000 then
+        return endRound(bt, nil, 'time ran out')
+    end
+    for _, side in ipairs({ 'a', 'b' }) do
+        watch(bt, side, t)
+        if bt.phase == 'done' or bt.phase == 'judging' then return end
+    end
+end
+
+local function readCommands()
+    local raw = LoadResourceFile(RES, 'data/commands.json')
+    if not raw or raw == '' then return end
+    local ok, c = pcall(json.decode, raw)
+    if not ok or type(c) ~= 'table' then return end
+    for _, id in ipairs(type(c.ack) == 'table' and c.ack or {}) do
+        id = tostring(id)
+        if results[id] then results[id] = nil; acked[id] = true end
+    end
+    for _, b in ipairs(type(c.battles) == 'table' and c.battles or {}) do
+        local id = tostring(b.id or '')
+        local ok2 = id ~= '' and type(b.a) == 'table' and type(b.b) == 'table' and b.a.name and b.b.name and b.a.ip and b.b.ip
+        if ok2 and not battles[id] and not results[id] and not acked[id] then
+            battles[id] = { id = id, phase = 'waiting', started = now(), bucket = nextBucket, round = 0,
+                a = { name = tostring(b.a.name), ip = tostring(b.a.ip or ''):lower() },
+                b = { name = tostring(b.b.name), ip = tostring(b.b.ip or ''):lower() },
+                score = { a = 0, b = 0 }, selfDeaths = { a = 0, b = 0 }, rounds = {}, flags = {},
+                shots = { a = {}, b = {} }, cheaters = {} }
+            nextBucket = nextBucket + 1
+            order[#order + 1] = id
+            log('%s: new battle %s vs %s', id, b.a.name, b.b.name)
+        end
+    end
+    -- Verdicts the battles service reads from this server's own log, which Lua cannot see: the game-file check
+    -- ("integrity: <name> ... would be refused"). A fighter whose game runs files outside the installer's is cheating.
+    for _, fl in ipairs(type(c.flags) == 'table' and c.flags or {}) do
+        local bt = battles[tostring(fl.battle or '')]
+        if bt and bt.phase ~= 'done' and (fl.side == 'a' or fl.side == 'b') then
+            bt.seenFlags = bt.seenFlags or {}
+            local key = fl.side .. ':' .. tostring(fl.what)
+            if not bt.seenFlags[key] then bt.seenFlags[key] = true; cheat(bt, fl.side, tostring(fl.what or 'flagged by the server')) end
+        end
+    end
+    if type(c.filesOk) == 'table' then
+        for id, v in pairs(c.filesOk) do
+            local bt = battles[tostring(id)]
+            if bt and type(v) == 'table' then bt.filesOk = { a = v.a == true, b = v.b == true } end
+        end
+    end
+    for _, id in ipairs(type(c.cancel) == 'table' and c.cancel or {}) do
+        local bt = battles[tostring(id)]
+        if bt and bt.phase == 'waiting' then finish(bt, 'refund', nil, 'cancelled') end
+    end
+end
+
+local function writeState()
+    seq = seq + 1
+    local players = {}
+    for _, s in ipairs(GetPlayers()) do
+        local id = tonumber(s)
+        players[#players + 1] = { id = id, name = GetPlayerName(id), ip = ipOf(id), bucket = GetPlayerRoutingBucket(id) }
+    end
+    local live, res = {}, {}
+    for _, id in ipairs(order) do
+        local bt = battles[id]
+        if bt and bt.phase ~= 'done' then
+            live[#live + 1] = { id = id, phase = bt.phase, round = bt.round, score = { bt.score.a, bt.score.b },
+                here = { a = bt.a.id ~= nil, b = bt.b.id ~= nil } }
+        end
+    end
+    for _, r in pairs(results) do res[#res + 1] = r end
+    SaveResourceFile(RES, 'data/state.json', json.encode({ seq = seq, players = players, battles = live, results = res }), -1)
+end
+
+CreateThread(function()
+    log('ready: arena at %.1f %.1f %.1f, radius %.0f m, weapon 0x%X', B.arena.center.x, B.arena.center.y, B.arena.center.z,
+        B.arena.radius, B.weapon)
+    local n = 0
+    while true do
+        Wait(500)
+        n = n + 1
+        if n % 2 == 0 then readCommands() end
+        for _, id in ipairs(order) do
+            local bt = battles[id]
+            if bt then
+                local ok, err = pcall(tick, bt)
+                if not ok then log('%s tick error: %s', id, tostring(err)) end
+            end
+        end
+        -- Finished battles leave memory once their result is taken.
+        for i = #order, 1, -1 do
+            local id = order[i]
+            if battles[id] and battles[id].phase == 'done' and acked[id] then battles[id] = nil; table.remove(order, i) end
+        end
+        if n % 2 == 0 then writeState() end
+    end
+end)
+
+RegisterCommand('battles', function(src)
+    if src ~= 0 then return end
+    for _, id in ipairs(order) do
+        local bt = battles[id]
+        if bt then print(('%s %s round %d %d-%d a=%s(%s) b=%s(%s)'):format(id, bt.phase, bt.round, bt.score.a, bt.score.b,
+            bt.a.name, tostring(bt.a.id), bt.b.name, tostring(bt.b.id))) end
+    end
+end, true)

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; background: transparent; font-family: 'Segoe UI', Arial, sans-serif; overflow: hidden; }
+  #top { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); padding: 8px 18px; border-radius: 10px;
+         background: rgba(10, 10, 16, .72); color: #fff; font-size: 18px; font-weight: 700; display: none; letter-spacing: .5px; }
+  #top b { color: #19e68c; }
+  #big { position: fixed; top: 38%; left: 0; right: 0; text-align: center; color: #fff; font-size: 120px; font-weight: 900;
+         text-shadow: 0 6px 30px rgba(0,0,0,.8); display: none; }
+  #msg { position: fixed; top: 30%; left: 50%; transform: translateX(-50%); max-width: 70%; padding: 18px 28px; border-radius: 14px;
+         background: rgba(10, 10, 16, .82); color: #fff; font-size: 26px; font-weight: 800; text-align: center; display: none; }
+  #edge { position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%); color: #ffcf33; font-weight: 800; font-size: 18px;
+          text-shadow: 0 2px 8px #000; display: none; }
+  .warn { color: #ff4040 !important; }
+</style></head><body>
+<div id="top"></div><div id="big"></div><div id="msg"></div><div id="edge"></div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let hideMsg = 0;
+  const show = (el, on) => { el.style.display = on ? 'block' : 'none'; };
+  const msg = (text, ms) => { $('msg').textContent = text; show($('msg'), true); clearTimeout(hideMsg); if (ms) hideMsg = setTimeout(() => show($('msg'), false), ms); };
+  window.addEventListener('message', (e) => {
+    const m = e.data || {};
+    if (m.kind === 'hello') msg('ONLINE BATTLE vs ' + m.opponent + ' — waiting for both players…', 0);
+    if (m.kind === 'round') {
+      show($('msg'), false);
+      $('top').innerHTML = 'ROUND ' + m.round + ' &nbsp; <b>' + m.me + '</b> – ' + m.them + ' &nbsp; vs ' + m.opponent;
+      show($('top'), true);
+    }
+    if (m.kind === 'count') {
+      $('big').textContent = m.n > 0 ? m.n : 'FIGHT!';
+      show($('big'), true);
+      if (m.n === 0) setTimeout(() => show($('big'), false), 900);
+    }
+    if (m.kind === 'edge') {
+      $('edge').textContent = m.left < 15 ? 'EDGE OF THE FIGHT AREA: ' + Math.max(0, m.left) + ' m' : '';
+      $('edge').className = m.left < 0 ? 'warn' : '';
+      show($('edge'), m.left < 15);
+    }
+    if (m.kind === 'judging') msg('RULE BREAK DETECTED — the server is checking…', 0);
+    if (m.kind === 'warn') msg('GET BACK IN THE FIGHT AREA — ' + m.seconds + ' seconds or you lose', 3000);
+    if (m.kind === 'over') {
+      show($('top'), false); show($('edge'), false);
+      const r = m.result || {};
+      msg(r.outcome === 'win' ? 'BATTLE OVER — ' + (r.reason || '')
+        : r.outcome === 'forfeit' ? 'BOTH PLAYERS BROKE THE RULES — nobody is paid'
+        : 'NO WINNER — both stakes refunded (' + (r.reason || '') + ')', 9000);
+    }
+  });
+</script>
+</body></html>
