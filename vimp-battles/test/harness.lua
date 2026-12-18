@@ -266,6 +266,41 @@ CreateThread(function()
             CancelEvent = saved
             check('19 a second copy of a fighter is refused', refused)
         end,
+        -- 20. The host goes in first: parked frozen on their spot, no show-up clock, and the fight starts when the
+        --     opponent's name arrives and they get in.
+        function()
+            local bt = battle('t-lobby', 'A23', ''); join('A23', bt.a.ip); pushCommands()
+            local parked = waitFor(function() for _, e in ipairs(sent) do if e.ev == 'battles:park' and e.id == idOf('A23') then return true end end end, 5000)
+            check('20 a waiting host is parked in the arena', parked)
+            check('20 in the battle\'s private world', P[idOf('A23')].bucket ~= 0)
+            waitFor(function() return false end, 16000)   -- longer than the test show-up limit (14 s)
+            check('20 no opponent yet: the host is not timed out', phase('t-lobby') == 'waiting' and result('t-lobby') == nil, phase('t-lobby'))
+            bt.b.name = 'B23'; pushCommands(); join('B23', bt.b.ip)
+            local va, vb = false, false
+            for _, e in ipairs(sent) do
+                if e.ev == 'battles:voice' and e.id == idOf('A23') and e.data == idOf('B23') then va = true end
+                if e.ev == 'battles:voice' and e.id == idOf('B23') and e.data == idOf('A23') then vb = true end
+            end
+            check('20 both fighters are put on voice to each other', waitFor(function()
+                for _, e in ipairs(sent) do
+                    if e.ev == 'battles:voice' and e.id == idOf('A23') and e.data == idOf('B23') then va = true end
+                    if e.ev == 'battles:voice' and e.id == idOf('B23') and e.data == idOf('A23') then vb = true end
+                end
+                return va and vb end, 5000))
+            check('20 the opponent arrives: the countdown starts', waitFor(function() return phase('t-lobby') == 'countdown' or phase('t-lobby') == 'fighting' end, 10000), phase('t-lobby'))
+        end,
+        -- 21. A waiting host whose challenge is withdrawn is let go, with no result written.
+        function()
+            local bt = battle('t-gone', 'A24', ''); join('A24', bt.a.ip); pushCommands()
+            waitFor(function() return P[idOf('A24')].bucket ~= 0 end, 5000)
+            for i = #battles, 1, -1 do if battles[i].id == 't-gone' then table.remove(battles, i) end end
+            pushCommands()
+            check('21 withdrawn: the host is back in the open world', waitFor(function() return P[idOf('A24')].bucket == 0 end, 5000))
+            local told = false
+            for _, e in ipairs(sent) do if e.ev == 'battles:over' and e.id == idOf('A24') and e.data.outcome == 'cancelled' then told = true end end
+            check('21 and told it was cancelled', told)
+            check('21 no result for a battle that never started', result('t-gone') == nil)
+        end,
         -- 17. An impostor connecting with a fighter's name from another address is refused.
         function()
             local bt = battle('t-name', 'A19', 'B19'); join('A19', bt.a.ip); pushCommands()

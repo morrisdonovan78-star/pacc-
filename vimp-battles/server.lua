@@ -342,7 +342,7 @@ local function tick(bt)
     -- nobody else can take a fighter's place mid-fight even from the same address.
     for _, side in ipairs({ 'a', 'b' }) do
         local f = bt[side]
-        if not f.id then
+        if not f.id and f.name ~= '' then
             local id = findFighter(f)
             if id then
                 local lic = licenseOf(id)
@@ -352,7 +352,7 @@ local function tick(bt)
                 else
                     f.license = f.license or lic
                     local cameBack = f.goneAt ~= nil
-                    f.id, f.goneAt, f.ready = id, nil, false
+                    f.id, f.goneAt, f.ready, f.parked = id, nil, false, false
                     SetPlayerRoutingBucket(id, bt.bucket)
                     TriggerClientEvent('battles:hello', id, { id = bt.id, opponent = bt[other(side)].name })
                     log('%s: %s is here (id %d)', bt.id, f.name, id)
@@ -367,6 +367,17 @@ local function tick(bt)
             end
         end
     end
+    -- Voice: each fighter talks straight to the other, at any distance, for the whole battle.
+    if bt.a.id and bt.b.id then
+        local pair = bt.a.id .. ':' .. bt.b.id
+        if bt.voicePair ~= pair then
+            bt.voicePair = pair
+            TriggerClientEvent('battles:voice', bt.a.id, bt.b.id)
+            TriggerClientEvent('battles:voice', bt.b.id, bt.a.id)
+        end
+    else
+        bt.voicePair = nil
+    end
     -- Anyone else who wandered into the fight's private world is sent back out.
     for _, s in ipairs(GetPlayers()) do
         local id = tonumber(s)
@@ -380,6 +391,15 @@ local function tick(bt)
         return
     end
     if bt.phase == 'waiting' then
+        -- Whoever is in waits frozen on their own spot in the arena, out of sight of the other spawn.
+        for i, side in ipairs({ 'a', 'b' }) do
+            local f = bt[side]
+            if f.id and f.ready and not f.parked then
+                f.parked = true
+                TriggerClientEvent('battles:park', f.id, { spawn = B.arena.spawns[i], opponent = bt[other(side)].name })
+            end
+        end
+        if bt.b.name == '' then return end   -- no opponent yet: the host waits as long as the challenge is up
         if t - bt.started > B.showUpSeconds * 1000 then
             return finish(bt, 'refund', nil, 'both players were not on the server in time')
         end
@@ -431,8 +451,18 @@ local function readCommands()
         id = tostring(id)
         if results[id] then results[id] = nil; acked[id] = true end
     end
+    local listed = {}
     for _, b in ipairs(type(c.battles) == 'table' and c.battles or {}) do
         local id = tostring(b.id or '')
+        listed[id] = true
+        -- A host waiting for an opponent (b has no name yet) is sent again with the opponent once they are in.
+        local have = battles[id]
+        if have and have.phase == 'waiting' and have.b.name == '' and type(b.b) == 'table' and tostring(b.b.name or '') ~= '' then
+            have.b = { name = tostring(b.b.name), ip = tostring(b.b.ip or ''):lower() }
+            have.started = now()
+            if have.a.id then TriggerClientEvent('battles:hello', have.a.id, { id = id, opponent = have.b.name }) end
+            log('%s: opponent %s is coming', id, have.b.name)
+        end
         local ok2 = id ~= '' and type(b.a) == 'table' and type(b.b) == 'table' and b.a.name and b.b.name and b.a.ip and b.b.ip
         if ok2 and not battles[id] and not results[id] and not acked[id] then
             battles[id] = { id = id, phase = 'waiting', started = now(), bucket = nextBucket, round = 0,
@@ -443,6 +473,21 @@ local function readCommands()
             nextBucket = nextBucket + 1
             order[#order + 1] = id
             log('%s: new battle %s vs %s', id, b.a.name, b.b.name)
+        end
+    end
+    -- A waiting host whose challenge is gone (cancelled, refunded) is let go: back to the open world, unfrozen.
+    if type(c.battles) == 'table' then
+        for i = #order, 1, -1 do
+            local id = order[i]
+            local bt = battles[id]
+            if bt and bt.phase == 'waiting' and bt.b.name == '' and not listed[id] then
+                if bt.a.id then
+                    SetPlayerRoutingBucket(bt.a.id, 0)
+                    TriggerClientEvent('battles:over', bt.a.id, { outcome = 'cancelled', reason = 'Your challenge was cancelled. Your stake is refunded.' })
+                end
+                log('%s: challenge withdrawn, host released', id)
+                battles[id] = nil; table.remove(order, i)
+            end
         end
     end
     -- Verdicts the battles service reads from this server's own log, which Lua cannot see: the game-file check

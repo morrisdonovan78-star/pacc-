@@ -27,6 +27,10 @@ const breaks = [
   //  alone cannot change what anyone is paid. A break that cannot change the outcome cannot fail a test.)
   ['expired challenge just dropped', "if (bt.status === 'funding') { bt.status = 'cancelled';", "if (false) { bt.status = 'cancelled';"],
   ['replaced challenge left open', "if (bt.status === 'funding' && !bt.a.funded) { bt.status = 'cancelled'; note(bt, 'replaced", "if (false) { bt.status = 'cancelled'; note(bt, 'replaced"],
+  ['host in server not counted', "if (bt0.a.fightName && serverState.players.some((p) => p.name === bt0.a.fightName))", "if (false)"],
+  ['taker linked before staking', ": side === 'b' && ['ready', 'live'].includes(bt.status);", ": side === 'b';"],
+  ['host linked before staking', "? !!bt.a.funded && ['open',", "? ['funding', 'open',"],
+  ['waiting host not parked', "        else waitIn(bt0);\n", ''],
   ['hold never expires', "if (bt0.status === 'accepting' && bt0.holdUntil < now", "if (false && bt0.status === 'accepting'"],
 ];
 let survived = 0;

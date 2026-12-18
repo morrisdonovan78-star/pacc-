@@ -309,12 +309,41 @@ async function liveBattle(usd, nameA, nameB) {
   {
     const k1 = await api(signed('C', 'create', 0, { usd: 1, name: 'Cat' }));
     const k2 = await api(signed('C', 'create', 0, { usd: 2, name: 'Cat' }));
+    eq((await api(signed('C', 'ticket', k2.body.battle.id))).code, 409, 'a host whose stake has not arrived gets no Fight link');
     eq(k2.code, 200, 'an unpaid challenge does not block a new one');
     const c0 = sentTo(addrOf('C'));
     eq((await api(signed('C', 'fund', k1.body.battle.id, { depositSig: payTx('C', k1.body.deposit.lamports) }))).body.refunded, true, 'a late payment for the replaced one is refunded');
     eq(sentTo(addrOf('C')) - c0, k1.body.deposit.lamports, 'in full');
     await api(signed('C', 'fund', k2.body.battle.id, { depositSig: payTx('C', k2.body.deposit.lamports) }));
     eq((await api(signed('C', 'create', 0, { usd: 1, name: 'Cat' }))).code, 409, 'a PAID challenge still blocks a second one');
+    // The host goes into the game right away and waits there.
+    const kid = k2.body.battle.id;
+    const tk = await api(signed('C', 'ticket', kid));
+    eq(tk.body.ok, true, 'a staked host gets a Fight link while waiting for an opponent');
+    const cn = (await api({ action: 'claim', ticket: tk.body.ticket, name: 'Cat' })).body.name;
+    eq(/^Cat_[0-9a-f]{6}$/.test(cn || ''), true, 'and redeems it while the challenge is open');
+    eq((await api({ action: 'list' })).body.battles.find((x) => x.id === kid).status, 'open', 'which stays open');
+    // Page closed, but in the server: not gone.
+    await kvSet('ob:seen:' + kid + ':' + addrOf('C'), String(Date.now() - 300000));
+    writeState({ players: [{ name: cn }], battles: [], results: [] });
+    await bridgeTick();
+    eq((await api({ action: 'list' })).body.battles.find((x) => x.id === kid).status, 'open', 'a host waiting in the game server is not treated as gone');
+    let wb = readCmd().battles.find((x) => x.id === kid);
+    eq(wb && [wb.a.name, wb.b.name], [cn, ''], 'the game server is told to park the waiting host (no opponent yet)');
+    eq(readCmd().flags.some((f) => f.battle === kid), false, 'no cheat flags for a battle that has no opponent yet');
+    // Accepting: the taker gets no link before staking.
+    await api(signed('A', 'accept', kid, { name: 'Alice' }));
+    eq((await api(signed('A', 'ticket', kid))).code, 409, 'the taker gets no Fight link before staking');
+    await api(signed('A', 'fund', kid, { depositSig: payTx('A', k2.body.deposit.lamports) }));
+    const ta2 = (await api(signed('A', 'ticket', kid))).body.ticket;
+    await api({ action: 'claim', ticket: ta2, name: 'Alice' });
+    eq((await api({ action: 'list' })).body.battles.find((x) => x.id === kid).status, 'live', 'the host already in + the taker linking = live at once');
+    writeState({ players: [{ name: cn }], battles: [], results: [] });
+    await bridgeTick();
+    wb = readCmd().battles.find((x) => x.id === kid);
+    eq(!!(wb && wb.a.name === cn && /^Alice_/.test(wb.b.name)), true, 'then it is sent with the opponent filled in');
+    writeState({ players: [], battles: [], results: [{ id: kid, outcome: 'refund', reason: 'test', flags: [] }] });
+    await bridgeTick();
   }
   // ── a result for a battle the service does not run is ignored ──
   const s0 = net.sends.length;

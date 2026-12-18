@@ -27,6 +27,10 @@ $breaks = @(
   @{ name = 'stand-in not dropped'; edits = @(, @('if f.license and lic and lic ~= f.license then', 'if false then')) },
   @{ name = 'kill scored while judging'; edits = @(, @("    if not bt or not live(bt) then return end`n    local dead", "    if not bt or not (live(bt) or bt.phase == 'judging') then return end`n    if bt.phase == 'judging' then bt.phase = 'fighting' end`n    local dead")) },
   @{ name = 'self-death limit off'; edits = @(, @('if bt.selfDeaths[dead] >= B.selfDeathsToLose then', 'if false then')) },
+  @{ name = 'no voice between fighters'; edits = @(, @("            TriggerClientEvent('battles:voice', bt.b.id, bt.a.id)", '')) },
+  @{ name = 'waiting host not parked'; edits = @(, @('            if f.id and f.ready and not f.parked then', '            if false then')) },
+  @{ name = 'waiting host timed out'; edits = @(, @("        if bt.b.name == '' then return end", '')) },
+  @{ name = 'withdrawn host kept'; edits = @(, @("            if bt and bt.phase == 'waiting' and bt.b.name == '' and not listed[id] then", '            if false then')) },
   @{ name = 'impostor name let in'; edits = @(, @('CancelEvent()', '')) }
 )
 $survived = 0

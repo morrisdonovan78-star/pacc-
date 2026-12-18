@@ -99,6 +99,10 @@ async function withBattle(id, fn) {
   }
   return { busy: true };
 }
+// May this side get (and redeem) a Fight link now?
+const linkable = (bt, side) => side === 'a'
+  ? !!bt.a.funded && ['open', 'accepting', 'ready', 'live'].includes(bt.status)
+  : side === 'b' && ['ready', 'live'].includes(bt.status);
 const note = (bt, text) => { bt.log = (bt.log || []).concat([{ t: Date.now(), text }]).slice(-40); };
 
 function view(bt, me) {
@@ -251,7 +255,9 @@ module.exports = async function handler(req, res) {
     const r = await withBattle(String(b.id || ''), async (bt) => {
       const side = bt.a.addr === me ? 'a' : bt.b && bt.b.addr === me ? 'b' : null;
       if (!side) return { err: 'Not your battle.', code: 403 };
-      if (!['ready', 'live'].includes(bt.status)) return { err: 'Both players have to stake first.', code: 409 };
+      // The host may go into the server as soon as their own stake is in, and wait there for an opponent; the
+      // fight starts by itself once both have staked and both are in. The other player links after staking.
+      if (!linkable(bt, side)) return { err: side === 'a' ? 'Your stake has not arrived yet.' : 'Stake first, then press Fight.', code: 409 };
       const ticket = crypto.randomBytes(16).toString('hex');
       await kvSet('ob:tk:' + ticket, JSON.stringify({ id: bt.id, side }), 15 * 60);
       return { ticket };
@@ -271,7 +277,7 @@ module.exports = async function handler(req, res) {
     await kvDel('ob:tk:' + ticket);
     const t = JSON.parse(raw);
     const r = await withBattle(t.id, async (bt) => {
-      if (!['ready', 'live'].includes(bt.status)) return { err: 'This battle is over.', code: 409 };
+      if (!linkable(bt, t.side)) return { err: 'This battle is over.', code: 409 };
       const f = bt[t.side];
       // A secret suffix nobody else can know before the fighter appears with it. Fixed per fighter per battle,
       // so pressing Fight again after a crash gives the same name.
@@ -352,6 +358,15 @@ async function bridgeTick() {
     const ids = ((await kvZrevrange('ob:idx', 0, 199)) || []).filter((_, i) => i % 2 === 0);
     const cmd = { battles: [], ack: [], flags: [], filesOk: {}, cancel: [] };
     const now = Date.now();
+    // A host who linked their game before an opponent arrived: the game server parks them in the arena. The
+    // opponent's name follows once they link too (the battle then turns live and is sent in full below).
+    // No cheat flags here: there is nobody to award a win to until the battle is live.
+    const waitIn = (bt) => {
+      if (!bt.a.fightName) return;
+      cmd.battles.push({ id: bt.id, a: { name: bt.a.fightName, ip: bt.a.ip || '' }, b: { name: '', ip: '' } });
+      const v = integrity.get(bt.a.fightName);
+      cmd.filesOk[bt.id] = v && v.ok ? { a: true } : {};
+    };
     for (const id of ids) {
       const bt0 = await load(id);
       if (!bt0) continue;
@@ -367,14 +382,18 @@ async function bridgeTick() {
         continue;
       }
       if (bt0.status === 'open') {
+        // A host waiting IN the game server counts as here, even with the web page closed or asleep.
+        if (bt0.a.fightName && serverState.players.some((p) => p.name === bt0.a.fightName)) await kvSet('ob:seen:' + id + ':' + bt0.a.addr, String(now), 3600);
         const seen = Number(await kvGet('ob:seen:' + id + ':' + bt0.a.addr)) || bt0.created;
         if (now - seen > HOST_GONE_MS) await withBattle(id, async (bt) => { if (bt.status === 'open') await cancelOpen(bt, 'the host left before anyone joined'); });
+        else waitIn(bt0);
         continue;
       }
       if (bt0.status === 'ready' && now - bt0.readyAt > LINK_MS) {
         await withBattle(id, async (bt) => { if (bt.status === 'ready') await cancelOpen(bt, 'both games were not linked in time'); });
         continue;
       }
+      if (bt0.status === 'accepting' || bt0.status === 'ready') { waitIn(bt0); continue; }
       if (bt0.status !== 'live') continue;
       // ── a live battle: hand it to the game server and watch it ──
       const res = (serverState.results || []).find((r) => r.id === id);

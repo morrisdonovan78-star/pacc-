@@ -20,7 +20,8 @@
   const msg = (text, ms) => { $('msg').textContent = text; show($('msg'), true); clearTimeout(hideMsg); if (ms) hideMsg = setTimeout(() => show($('msg'), false), ms); };
   window.addEventListener('message', (e) => {
     const m = e.data || {};
-    if (m.kind === 'hello') msg('ONLINE BATTLE vs ' + m.opponent + ' — waiting for both players…', 0);
+    if (m.kind === 'hello') msg(m.opponent ? 'ONLINE BATTLE vs ' + m.opponent + ' — waiting for both players…' : 'ONLINE BATTLE — waiting for an opponent to accept…', 0);
+    if (m.kind === 'waiting') msg(m.opponent ? 'Ready. Waiting for ' + m.opponent + ' to get in…' : 'Ready. Waiting for an opponent — the countdown starts when they get in.', 0);
     if (m.kind === 'round') {
       show($('msg'), false);
       $('top').innerHTML = 'ROUND ' + m.round + ' &nbsp; <b>' + m.me + '</b> – ' + m.them + ' &nbsp; vs ' + m.opponent;
@@ -43,6 +44,7 @@
       const r = m.result || {};
       msg(r.outcome === 'win' ? 'BATTLE OVER — ' + (r.reason || '')
         : r.outcome === 'forfeit' ? 'BOTH PLAYERS BROKE THE RULES — nobody is paid'
+        : r.outcome === 'cancelled' ? (r.reason || 'Challenge cancelled — your stake is refunded.')
         : 'NO WINNER — both stakes refunded (' + (r.reason || '') + ')', 9000);
     }
   });

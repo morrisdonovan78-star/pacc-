@@ -34,6 +34,44 @@ end)
 
 local fighting = nil
 
+-- Voice. VI-MP hands each resource's voice settings over whole, so the distance the 'voice' resource uses is set
+-- here too; otherwise this script's default would shrink everyone's range after a battle.
+local function voiceRange()
+    local r = tonumber(GetConvar('voice_range', '15')) or 15
+    if r < 1 then r = 1 elseif r > 100 then r = 100 end
+    return r + 0.0
+end
+local function voiceTo(id)
+    if not MumbleSetVoiceTarget then return end
+    MumbleSetTalkerProximity(voiceRange())
+    MumbleClearVoiceTargetPlayers(1)
+    if id then
+        MumbleAddVoiceTargetPlayerByServerId(1, tonumber(id))
+        MumbleSetVoiceTarget(1)
+    else
+        MumbleClearVoiceTarget(1)
+        MumbleSetVoiceTarget(0)
+    end
+end
+RegisterNetEvent('battles:voice', function(id)
+    local ok, err = pcall(voiceTo, id)
+    if not ok then print('battles: voice ' .. tostring(err)) end
+end)
+
+-- Waiting for the other player: stand frozen on your own spot in the arena until the countdown.
+RegisterNetEvent('battles:park', function(p)
+    CreateThread(function()
+        local deadline = GetGameTimer() + 15000
+        while IsEntityDead(PlayerPedId()) and GetGameTimer() < deadline do Wait(100) end
+        local ped, sp = PlayerPedId(), p.spawn
+        RequestCollisionAtCoord(sp.x + 0.0, sp.y + 0.0, sp.z + 0.0)
+        SetEntityCoords(ped, sp.x + 0.0, sp.y + 0.0, sp.z + 0.0)
+        SetEntityHeading(ped, (sp.heading or 0.0) + 0.0)
+        FreezeEntityPosition(ped, true)
+        ui({ kind = 'waiting', opponent = p.opponent })
+    end)
+end)
+
 RegisterNetEvent('battles:round', function(r)
     fighting = r
     CreateThread(function()
@@ -76,6 +114,7 @@ end)
 
 RegisterNetEvent('battles:over', function(result)
     fighting = nil
+    pcall(voiceTo, nil)
     FreezeEntityPosition(PlayerPedId(), false)
     ui({ kind = 'over', result = result })
 end)
