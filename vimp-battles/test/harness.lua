@@ -11,14 +11,21 @@ Battles.reconnectSeconds = 3
 Battles.showUpSeconds = 14
 Battles.roundSeconds = 30
 Battles.debug = false
+Battles.otherGunGraceSeconds = 1
+Battles.calibrate = false   -- the tests check real verdicts; test 22 makes one battle a calibration one
 
 local W = Battles.weapon
-local C = Battles.arena.center
+local C = Battles.arenas[1].center
+local cancels = 0          -- CancelEvent calls, to check which hits were stopped
+local realCancel = CancelEvent
+CancelEvent = function() cancels = cancels + 1; if realCancel then realCancel() end end
+local function flat(a, b) local dx, dy = a.x - b.x, a.y - b.y return math.sqrt(dx * dx + dy * dy) end
 
 -- ---- the fake world ----------------------------------------------------------------------------------------
 local P = {}            -- id -> { name, ip, license, pos = {x,y,z}, bucket, car }
 local nextId = 100
-local sent = {}         -- client events sent, for checks
+local sent = {}         -- client events sent, for checks (without the frequent tracker and ghost ones)
+local sentBy = {}       -- the same, by event name (the tests look one name up at a time)
 local files = {}        -- resource files (commands.json in, state.json out)
 local H = {}            -- event name -> handler, captured as server.lua registers them
 
@@ -39,17 +46,25 @@ IsPedInAnyVehicle = function(ped) return P[tonumber(ped)] and P[tonumber(ped)].c
 DropPlayer = function(id, why) sent[#sent + 1] = { ev = 'DROP', id = tonumber(id), why = why }; P[tonumber(id)] = nil end
 LoadResourceFile = function(res, path) return files[path] end
 SaveResourceFile = function(res, path, data) files[path] = data; return true end
-TriggerClientEvent = function(ev, id, data)
-    sent[#sent + 1] = { ev = ev, id = id, data = data }
+TriggerClientEvent = function(ev, id, data, ...)
+    local rec = { ev = ev, id = id, data = data, more = { ... } }
+    sentBy[ev] = sentBy[ev] or {}
+    local list = sentBy[ev]
+    list[#list + 1] = rec
+    if ev ~= 'battles:track' and ev ~= 'battles:ghosts' then sent[#sent + 1] = rec end
     local p = P[tonumber(id)]
     if not p then return end
     -- The fake games do what a real client.lua does: say ready once in the world, stand at the spawn.
     if ev == 'battles:hello' and not p.neverReady then
+        if p.dropHello then p.dropHello = false; return end      -- this one arrived before the script loaded
         SetTimeout(100, function() source = id; H['battles:ready']() end)
     elseif ev == 'battles:round' and not p.refuseTeleport then
-        p.pos = { x = data.spawn.x, y = data.spawn.y, z = data.spawn.z }
+        local sp = data.spawn
+        if p.slowTeleport then SetTimeout(1200, function() p.pos = { x = sp.x, y = sp.y, z = sp.z } end)
+        else p.pos = { x = sp.x, y = sp.y, z = sp.z } end
     end
 end
+local function events(ev, id) local r = {} for _, e in ipairs(sentBy[ev] or {}) do if e.ev == ev and (not id or e.id == id) then r[#r + 1] = e end end return r end
 
 local function join(name, ip, license)
     nextId = nextId + 1
@@ -68,7 +83,7 @@ local function score(id) Wait(1600) for _, b in ipairs(stateNow().battles or {})
 local function zero(sc) return sc and sc[1] == 0 and sc[2] == 0 end
 
 local battles = {}
-local function battle(id, a, b) battles[#battles + 1] = { id = id, a = { name = a, ip = '10.0.0.' .. #battles * 2 + 1 }, b = { name = b, ip = '10.0.0.' .. #battles * 2 + 2 } } return battles[#battles] end
+local function battle(id, a, b) battles[#battles + 1] = { id = id, a = { name = a, ip = '10.0.0.' .. #battles * 2 + 1 }, b = { name = b, ip = '10.0.0.' .. #battles * 2 + 2 }, stake = 2500000, usd = 0.25 } return battles[#battles] end
 -- Like the real battles service, every write carries ALL current flags (it rebuilds them every 2 s), so one
 -- scenario's write never wipes another scenario's flag before the server has read it.
 local allFlags = {}
@@ -153,7 +168,7 @@ CreateThread(function()
         function()
             local bt = battle('t-both', 'A6', 'B6'); join('A6', bt.a.ip); join('B6', bt.b.ip); pushCommands()
             fighting('t-both')
-            source = idOf('A6'); H.playerWeaponChanged(0xDEAD)
+            hit('A6', 'B6', 20, 0xDEAD)
             move('B6', 200, 0)
             expect('t-both', 'forfeit', nil, '6 both cheating = nobody paid')
         end,
@@ -161,7 +176,7 @@ CreateThread(function()
         function()
             local bt = battle('t-out', 'A7', 'B7'); join('A7', bt.a.ip); join('B7', bt.b.ip); pushCommands()
             fighting('t-out')
-            for i = 1, 12 do move('A7', -5, 0); Wait(500) end   -- 10 m/s: a normal sprint, under the speed limit
+            for i = 1, 18 do move('A7', -5, 0); Wait(500) end   -- 10 m/s: a normal sprint, under the speed limit
             expect('t-out', 'win', 'B7', '7 leaving the area loses', 'left the fight area')
         end,
         -- 8. Quitting mid-fight and not coming back → loses.
@@ -193,7 +208,9 @@ CreateThread(function()
         function()
             local bt = battle('t-help', 'A12', 'B12'); join('A12', bt.a.ip); join('B12', bt.b.ip); join('Helper', '10.9.9.9'); pushCommands()
             fighting('t-help')
+            local c0 = cancels
             H.weaponDamageEvent(idOf('Helper'), { hitGlobalId = idOf('B12'), weaponDamage = 60, weaponType = W })
+            check('12 an outsider\'s hit on a fighter is cancelled', cancels == c0 + 1, cancels - c0)
             hit('A12', 'B12', 60); Wait(100); die('B12')
             local sc = score('t-help')
             check('12 outside help voids the round', zero(sc), json.encode(sc))
@@ -241,7 +258,7 @@ CreateThread(function()
         function()
             local bt = battle('t-judge', 'A18', 'B18'); join('A18', bt.a.ip); join('B18', bt.b.ip); pushCommands()
             fighting('t-judge')
-            source = idOf('A18'); H.playerWeaponChanged(0xBEEF)
+            hit('A18', 'B18', 20, 0xBEEF)
             hit('A18', 'B18', 60); hit('A18', 'B18', 60); die('B18')
             expect('t-judge', 'win', 'B18', '16 a cheater cannot score while being judged')
         end,
@@ -272,7 +289,11 @@ CreateThread(function()
             local bt = battle('t-lobby', 'A23', ''); join('A23', bt.a.ip); pushCommands()
             local parked = waitFor(function() for _, e in ipairs(sent) do if e.ev == 'battles:park' and e.id == idOf('A23') then return true end end end, 5000)
             check('20 a waiting host is parked in the arena', parked)
-            check('20 in the battle\'s private world', P[idOf('A23')].bucket ~= 0)
+            local pk = events('battles:park', idOf('A23'))[1]
+            local atSpot = false
+            for _, a in ipairs(Battles.arenas) do if pk and flat(pk.data.spawn, a.center) < a.radius then atSpot = true end end
+            check('20 parked inside one of the fight spots', atSpot)
+            check('20 the stake reaches the waiting screen', pk and pk.data.money and pk.data.money.stake == 2500000)
             waitFor(function() return false end, 16000)   -- longer than the test show-up limit (14 s)
             check('20 no opponent yet: the host is not timed out', phase('t-lobby') == 'waiting' and result('t-lobby') == nil, phase('t-lobby'))
             bt.b.name = 'B23'; pushCommands(); join('B23', bt.b.ip)
@@ -292,14 +313,112 @@ CreateThread(function()
         -- 21. A waiting host whose challenge is withdrawn is let go, with no result written.
         function()
             local bt = battle('t-gone', 'A24', ''); join('A24', bt.a.ip); pushCommands()
-            waitFor(function() return P[idOf('A24')].bucket ~= 0 end, 5000)
+            waitFor(function() return #events('battles:park', idOf('A24')) > 0 end, 5000)
             for i = #battles, 1, -1 do if battles[i].id == 't-gone' then table.remove(battles, i) end end
             pushCommands()
-            check('21 withdrawn: the host is back in the open world', waitFor(function() return P[idOf('A24')].bucket == 0 end, 5000))
+            check('21 withdrawn: the host is let go', waitFor(function() return #events('battles:over', idOf('A24')) > 0 end, 5000))
             local told = false
             for _, e in ipairs(sent) do if e.ev == 'battles:over' and e.id == idOf('A24') and e.data.outcome == 'cancelled' then told = true end end
             check('21 and told it was cancelled', told)
             check('21 no result for a battle that never started', result('t-gone') == nil)
+        end,
+        -- 22. Calibration: a cheat that would lose the fight ends in a full refund, with no flags sent (nobody banned).
+        function()
+            Wait(4000)                                     -- every other battle is made by now: only this one is calibration
+            Battles.calibrate = true
+            local bt = battle('t-cal', 'A26', 'B26'); join('A26', bt.a.ip); join('B26', bt.b.ip); pushCommands()
+            waitFor(function() return phase('t-cal') ~= nil end, 5000)
+            Battles.calibrate = false
+            fighting('t-cal'); hit('A26', 'B26', 400); die('B26')
+            waitFor(function() return result('t-cal') ~= nil end)
+            local r = result('t-cal')
+            check('22 calibration: a cheat verdict becomes a refund', r and r.outcome == 'refund' and r.winner == nil, r and r.outcome)
+            check('22 calibration: no flags leave the server (nobody banned)', r and #r.flags == 0, r and #r.flags)
+        end,
+        -- 23. Another gun out: a warning first; put away in time it is nothing, kept out it loses.
+        function()
+            local bt = battle('t-gun', 'A27', 'B27'); join('A27', bt.a.ip); join('B27', bt.b.ip); pushCommands()
+            fighting('t-gun')
+            source = idOf('A27'); H.playerWeaponChanged(0xDEAD)
+            check('23 holding another gun gets a warning', waitFor(function() return #events('battles:weaponwarn', idOf('A27')) > 0 end, 2000))
+            Wait(400); source = idOf('A27'); H.playerWeaponChanged(W)
+            Wait(1500)
+            check('23 a gun put away in time is not a rule break', phase('t-gun') == 'fighting' and result('t-gun') == nil, phase('t-gun'))
+            source = idOf('A27'); H.playerWeaponChanged(0xDEAD)
+            expect('t-gun', 'win', 'B27', '23 a gun kept out past the warning loses', 'kept another gun out')
+        end,
+        -- 24. A game that misses the first hello (it arrived before the script loaded) is still parked and fights.
+        function()
+            local bt = battle('t-late', 'A28', 'B28')
+            local a = join('A28', bt.a.ip); P[a].dropHello = true
+            join('B28', bt.b.ip); pushCommands()
+            check('24 a missed hello is sent again and the player is parked', waitFor(function() return #events('battles:park', a) > 0 end, 8000))
+            check('24 and the fight starts', waitFor(function() return phase('t-late') == 'countdown' or phase('t-late') == 'fighting' end, 10000))
+        end,
+        -- 25. Ghosts: a fighter's hit on an outsider is cancelled and counts for nothing.
+        function()
+            local bt = battle('t-ghost', 'A29', 'B29'); join('A29', bt.a.ip); join('B29', bt.b.ip); join('Walker', '10.9.9.8'); pushCommands()
+            fighting('t-ghost')
+            local c0 = cancels
+            H.weaponDamageEvent(idOf('A29'), { hitGlobalId = idOf('Walker'), weaponDamage = 30, weaponType = W })
+            check('25 a fighter\'s hit on an outsider is cancelled', cancels == c0 + 1, cancels - c0)
+            c0 = cancels
+            hit('A29', 'B29', 30)
+            check('25 a hit on the opponent is not cancelled', cancels == c0, cancels - c0)
+            Wait(1200)
+            check('25 and the fight goes on', phase('t-ghost') == 'fighting' and result('t-ghost') == nil, phase('t-ghost'))
+        end,
+        -- 26. Spectators inside a fight's circle are moved out; those outside are left alone.
+        function()
+            local bt = battle('t-spec', 'A30', 'B30'); join('A30', bt.a.ip); join('B30', bt.b.ip); pushCommands()
+            fighting('t-spec')
+            local r = events('battles:round', idOf('A30'))[1]
+            local c = r.data.center
+            local inside = join('Watcher', '10.9.9.7'); P[inside].pos = { x = c.x + 10, y = c.y, z = c.z }
+            local outside = join('Far', '10.9.9.6'); P[outside].pos = { x = c.x + r.data.radius + 40, y = c.y, z = c.z }
+            check('26 a spectator inside the circle is moved out', waitFor(function() return #events('battles:keepout', inside) > 0 end, 3000))
+            check('26 one outside it is left alone', #events('battles:keepout', outside) == 0)
+        end,
+        -- 27. Spawns: close together, inside the circle, and somewhere new every round; the stake and round results
+        --     reach the screens; the tracker shows the opponent at the start of a round.
+        function()
+            local bt = battle('t-spawn', 'A31', 'B31'); join('A31', bt.a.ip); join('B31', bt.b.ip); pushCommands()
+            fighting('t-spawn')
+            local ra, rb = events('battles:round', idOf('A31'))[1], events('battles:round', idOf('B31'))[1]
+            local gap = flat(ra.data.spawn, rb.data.spawn)
+            check('27 the two spawns are close', gap >= Battles.spawnGap.min - 0.01 and gap <= Battles.spawnGap.max + 0.01, gap)
+            check('27 both inside the circle', flat(ra.data.spawn, ra.data.center) < ra.data.radius and flat(rb.data.spawn, rb.data.center) < rb.data.radius)
+            check('27 the stake reaches the round screen', ra.data.money and ra.data.money.stake == 2500000 and ra.data.money.fee == Battles.feePct)
+            check('27 the tracker shows the opponent', waitFor(function()
+                for _, e in ipairs(events('battles:track', idOf('A31'))) do
+                    if e.data and flat(e.data, P[idOf('B31')].pos) < 1 then return true end
+                end end, 3000))
+            hit('A31', 'B31', 60); hit('A31', 'B31', 60); Wait(200); die('B31')
+            check('27 the round result reaches both screens', waitFor(function()
+                local w, l = events('battles:roundover', idOf('A31'))[1], events('battles:roundover', idOf('B31'))[1]
+                return w and l and w.data.result == 'won' and l.data.result == 'lost' end, 3000))
+            waitFor(function() return #events('battles:round', idOf('A31')) >= 2 end, 10000)
+            local r2 = events('battles:round', idOf('A31'))[2]
+            check('27 round 2 starts somewhere new', r2 and flat(r2.data.spawn, ra.data.spawn) > 0.5)
+        end,
+        -- 28. A game that moves its player to the spawn late (as a real one does) is not taken for a teleport.
+        function()
+            local bt = battle('t-slow', 'A32', 'B32')
+            local a = join('A32', bt.a.ip); P[a].slowTeleport = true
+            local b = join('B32', bt.b.ip); P[b].slowTeleport = true
+            pushCommands()
+            fighting('t-slow'); Wait(1500)
+            check('28 a late move to the spawn is not a teleport', phase('t-slow') == 'fighting' and result('t-slow') == nil, phase('t-slow'))
+        end,
+        -- 29. The win screen gets the winner's side and the stake.
+        function()
+            local bt = battle('t-pay', 'A33', 'B33'); join('A33', bt.a.ip); join('B33', bt.b.ip); pushCommands()
+            fighting('t-pay'); hit('A33', 'B33', 60); hit('A33', 'B33', 60); Wait(200); die('B33')
+            waitFor(function() return #events('battles:round', idOf('A33')) >= 2 end, 10000)
+            fighting('t-pay'); hit('A33', 'B33', 60); hit('A33', 'B33', 60); Wait(200); die('B33')
+            expect('t-pay', 'win', 'A33', '29 the battle is won')
+            local o = events('battles:over', idOf('A33'))[1]
+            check('29 the win screen knows the side and the stake', o and o.more[1] == 'a' and o.more[2] and o.more[2].stake == 2500000)
         end,
         -- 17. An impostor connecting with a fighter's name from another address is refused.
         function()
@@ -315,6 +434,6 @@ CreateThread(function()
         end,
     }
     for _, fn in ipairs(list) do scenario(fn) Wait(50) end
-    Wait(60000)
+    Wait(75000)
     print(('[test] DONE %d passed, %d failed'):format(pass, fail))
 end)

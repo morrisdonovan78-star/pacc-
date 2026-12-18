@@ -1,51 +1,241 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"><style>
-  html, body { margin: 0; background: transparent; font-family: 'Segoe UI', Arial, sans-serif; overflow: hidden; }
-  #top { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); padding: 8px 18px; border-radius: 10px;
-         background: rgba(10, 10, 16, .72); color: #fff; font-size: 18px; font-weight: 700; display: none; letter-spacing: .5px; }
-  #top b { color: #19e68c; }
-  #big { position: fixed; top: 38%; left: 0; right: 0; text-align: center; color: #fff; font-size: 120px; font-weight: 900;
-         text-shadow: 0 6px 30px rgba(0,0,0,.8); display: none; }
-  #msg { position: fixed; top: 30%; left: 50%; transform: translateX(-50%); max-width: 70%; padding: 18px 28px; border-radius: 14px;
-         background: rgba(10, 10, 16, .82); color: #fff; font-size: 26px; font-weight: 800; text-align: center; display: none; }
-  #edge { position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%); color: #ffcf33; font-weight: 800; font-size: 18px;
-          text-shadow: 0 2px 8px #000; display: none; }
-  .warn { color: #ff4040 !important; }
+  html, body { margin: 0; background: transparent; font-family: 'Segoe UI', Arial, sans-serif; overflow: hidden; color: #fff; }
+  * { box-sizing: border-box; }
+  .hide { display: none !important; }
+  :root { --green: #19e68c; --red: #ff4b5c; --gold: #ffcf33; --panel: rgba(8, 10, 18, .86); }
+
+  /* Score bar */
+  #bar { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); display: flex; align-items: stretch;
+         background: var(--panel); border-radius: 14px; overflow: hidden; box-shadow: 0 8px 30px rgba(0,0,0,.5);
+         border: 1px solid rgba(255,255,255,.08); }
+  #bar .side { padding: 8px 18px; min-width: 150px; display: flex; flex-direction: column; justify-content: center; }
+  #bar .side.me { text-align: right; } #bar .side.them { text-align: left; }
+  #bar .who { font-size: 12px; letter-spacing: 1.5px; color: #9aa3b5; font-weight: 700; text-transform: uppercase; }
+  #bar .name { font-size: 16px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 190px; }
+  #bar .score { display: flex; align-items: center; gap: 10px; padding: 0 16px; background: rgba(255,255,255,.05); font-size: 34px; font-weight: 900; }
+  #bar .score .dash { color: #59607a; font-size: 24px; }
+  #bar .mid { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 6px 14px;
+              background: rgba(25,230,140,.1); border-left: 1px solid rgba(255,255,255,.06); }
+  #bar .mid .r { font-size: 11px; letter-spacing: 2px; color: var(--green); font-weight: 800; }
+  #bar .mid .pot { font-size: 13px; font-weight: 800; color: var(--gold); white-space: nowrap; }
+  #me-score { color: var(--green); } #them-score { color: var(--red); }
+
+  /* Cards (waiting, end) */
+  .card { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); min-width: 520px; max-width: 70vw; text-align: center;
+          background: var(--panel); border-radius: 22px; padding: 30px 40px; border: 1px solid rgba(255,255,255,.08);
+          box-shadow: 0 20px 70px rgba(0,0,0,.6); animation: pop .35s cubic-bezier(.2,1.4,.4,1); }
+  .tag { font-size: 13px; letter-spacing: 3px; font-weight: 800; color: var(--green); }
+  .title { font-size: 40px; font-weight: 900; margin: 8px 0 6px; letter-spacing: .5px; }
+  .sub { font-size: 17px; color: #c3c9d6; }
+  .chip { display: inline-block; margin-top: 16px; padding: 8px 16px; border-radius: 999px; background: rgba(255,207,51,.12);
+          color: var(--gold); font-weight: 800; font-size: 16px; }
+  .dots span { display: inline-block; width: 10px; height: 10px; margin: 18px 5px 0; border-radius: 50%; background: var(--green); animation: blink 1.2s infinite; }
+  .dots span:nth-child(2) { animation-delay: .2s; } .dots span:nth-child(3) { animation-delay: .4s; }
+
+  /* Countdown */
+  #count { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  #count .n { font-size: 220px; font-weight: 900; text-shadow: 0 10px 50px rgba(0,0,0,.85), 0 0 40px rgba(25,230,140,.35); animation: count 1s ease-out; }
+  #count .n.go { color: var(--green); font-size: 170px; letter-spacing: 6px; }
+
+  /* Round banner */
+  #banner { position: fixed; top: 26%; left: 0; right: 0; text-align: center; pointer-events: none; animation: slide .5s ease-out; }
+  #banner .big { display: inline-block; padding: 14px 46px; font-size: 54px; font-weight: 900; letter-spacing: 3px; border-radius: 16px;
+                 background: var(--panel); box-shadow: 0 14px 50px rgba(0,0,0,.6); }
+  #banner .big.won { color: var(--green); } #banner .big.lost { color: var(--red); } #banner .big.none { color: #c3c9d6; }
+  #banner .why { margin-top: 10px; font-size: 18px; color: #e3e7ef; text-shadow: 0 2px 10px #000; }
+
+  /* End screen */
+  #end .amount { font-size: 76px; font-weight: 900; margin: 6px 0 2px; letter-spacing: 1px; }
+  #end.win .title, #end.win .amount { color: var(--green); text-shadow: 0 0 40px rgba(25,230,140,.35); }
+  #end.lose .title, #end.lose .amount { color: var(--red); }
+  #end.even .amount { color: var(--gold); }
+  #end .usd { font-size: 20px; color: #c3c9d6; font-weight: 700; }
+  #end .why { margin-top: 14px; font-size: 15px; color: #9aa3b5; }
+  #end .final { margin-top: 12px; font-size: 22px; font-weight: 900; letter-spacing: 2px; }
+
+  /* Warnings */
+  #warn { position: fixed; top: 108px; left: 50%; transform: translateX(-50%); padding: 12px 26px; border-radius: 12px;
+          background: rgba(120, 10, 20, .9); font-weight: 900; font-size: 20px; letter-spacing: .5px;
+          box-shadow: 0 8px 30px rgba(0,0,0,.5); animation: shake .4s; white-space: nowrap; }
+  #edge { position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%); color: var(--gold); font-weight: 900; font-size: 20px;
+          text-shadow: 0 2px 8px #000; white-space: nowrap; }
+  #edge.out { color: var(--red); }
+  #judge { position: fixed; top: 40%; left: 50%; transform: translate(-50%, -50%); padding: 20px 34px; border-radius: 16px;
+           background: rgba(120, 10, 20, .9); font-size: 26px; font-weight: 900; text-align: center; }
+
+  /* Opponent tracker */
+  #trk { position: fixed; top: 96px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+         padding: 6px 14px 6px 8px; border-radius: 999px; background: var(--panel); border: 1px solid rgba(255,75,92,.35);
+         box-shadow: 0 6px 24px rgba(0,0,0,.45); transition: opacity .25s; }
+  #trk .arrow { width: 34px; height: 34px; transition: transform .1s linear; }
+  #trk .d { font-size: 18px; font-weight: 900; min-width: 56px; }
+  #trk .l { font-size: 11px; letter-spacing: 1.5px; color: var(--red); font-weight: 800; }
+  #spec { position: fixed; bottom: 120px; left: 50%; transform: translateX(-50%); padding: 10px 22px; border-radius: 12px;
+          background: var(--panel); border: 1px solid rgba(255,207,51,.35); color: var(--gold); font-weight: 800; font-size: 17px;
+          white-space: nowrap; box-shadow: 0 6px 24px rgba(0,0,0,.45); }
+
+  @keyframes pop { from { transform: translate(-50%, -50%) scale(.85); opacity: 0 } to { transform: translate(-50%, -50%) scale(1); opacity: 1 } }
+  @keyframes count { 0% { transform: scale(1.8); opacity: 0 } 25% { transform: scale(1); opacity: 1 } 85% { opacity: 1 } 100% { transform: scale(.85); opacity: 0 } }
+  @keyframes slide { from { transform: translateY(-30px); opacity: 0 } to { transform: none; opacity: 1 } }
+  @keyframes blink { 0%, 100% { opacity: .25 } 50% { opacity: 1 } }
+  @keyframes shake { 0%, 100% { margin-left: 0 } 25% { margin-left: -8px } 75% { margin-left: 8px } }
 </style></head><body>
-<div id="top"></div><div id="big"></div><div id="msg"></div><div id="edge"></div>
+
+<div id="bar" class="hide">
+  <div class="side me"><div class="who">You</div><div class="name" id="me-name">You</div></div>
+  <div class="score"><span id="me-score">0</span><span class="dash">–</span><span id="them-score">0</span></div>
+  <div class="side them"><div class="who">Opponent</div><div class="name" id="them-name">—</div></div>
+  <div class="mid"><div class="r" id="round">ROUND 1</div><div class="pot" id="pot"></div></div>
+</div>
+
+<div id="wait" class="card hide">
+  <div class="tag">ONLINE BATTLE · BEST OF 3</div>
+  <div class="title" id="wait-title">Waiting for an opponent</div>
+  <div class="sub" id="wait-sub"></div>
+  <div class="chip" id="wait-pot"></div>
+  <div class="dots"><span></span><span></span><span></span></div>
+</div>
+
+<div id="count" class="hide"><div class="n" id="count-n">3</div></div>
+<div id="banner" class="hide"><div class="big" id="banner-big"></div><div class="why" id="banner-why"></div></div>
+<div id="warn" class="hide"></div>
+<div id="trk" class="hide"><svg class="arrow" id="trk-a" viewBox="0 0 24 24"><path fill="#ff4b5c" d="M12 2 20 20 12 15.5 4 20Z"/></svg>
+  <div><div class="l" id="trk-l">OPPONENT</div><div class="d" id="trk-d"></div></div></div>
+<div id="spec" class="hide">ONLINE BATTLE IN PROGRESS · WATCH FROM OUTSIDE THE CIRCLE</div>
+<div id="edge" class="hide"></div>
+<div id="judge" class="hide">RULE BREAK DETECTED<br><span style="font-size:17px;font-weight:700">The server is checking…</span></div>
+
+<div id="end" class="card hide">
+  <div class="tag">ONLINE BATTLE</div>
+  <div class="title" id="end-title"></div>
+  <div class="amount" id="end-amount"></div>
+  <div class="usd" id="end-usd"></div>
+  <div class="final" id="end-final"></div>
+  <div class="why" id="end-why"></div>
+</div>
+
 <script>
   const $ = (id) => document.getElementById(id);
-  let hideMsg = 0;
-  const show = (el, on) => { el.style.display = on ? 'block' : 'none'; };
-  const msg = (text, ms) => { $('msg').textContent = text; show($('msg'), true); clearTimeout(hideMsg); if (ms) hideMsg = setTimeout(() => show($('msg'), false), ms); };
+  const show = (id, on) => $(id).classList.toggle('hide', !on);
+  const timers = {};
+  const later = (key, ms, fn) => { clearTimeout(timers[key]); timers[key] = setTimeout(fn, ms); };
+  // Restart a CSS animation on an element whose content changed.
+  const replay = (el) => { el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; };
+
+  // The stake comes from the server with each message (lamports, and its dollar value when the battle was made).
+  const money = { stake: 0, usd: 0, fee: 0.10 };
+  const sol = (lamports) => {
+    const v = lamports / 1e9;
+    if (!(v > 0)) return '0';
+    const d = v >= 1 ? 3 : Math.max(4, 3 - Math.floor(Math.log10(v)));
+    return v.toFixed(d).replace(/0+$/, '').replace(/\.$/, '');
+  };
+  const usd = (x) => '$' + (Math.round(x * 100) / 100).toFixed(2);
+  // The winner is paid the whole pot (both stakes) minus the fee: the same sum settle.js pays.
+  const winLamports = () => { const pot = 2 * money.stake; return pot - Math.floor(pot * money.fee); };
+  const winUsd = () => 2 * money.usd * (1 - money.fee);
+  function setMoney(m) {
+    if (!m) return;
+    if (Number(m.stake) > 0) money.stake = Number(m.stake);
+    if (Number(m.usd) > 0) money.usd = Number(m.usd);
+    if (m.fee !== undefined && Number(m.fee) >= 0 && Number(m.fee) < 1) money.fee = Number(m.fee);
+  }
+  function waiting(opponent) {
+    ['end', 'banner', 'bar'].forEach((id) => show(id, false));
+    $('wait-title').textContent = opponent ? 'Waiting for ' + opponent : 'Waiting for an opponent';
+    $('wait-sub').textContent = opponent ? 'They accepted. The countdown starts the moment they get in.'
+                                         : 'Your challenge is open on snakepot.com. The countdown starts the moment someone joins.';
+    $('wait-pot').textContent = money.stake ? 'Winner takes ' + sol(winLamports()) + ' SOL' + (money.usd ? ' (~' + usd(winUsd()) + ')' : '') : '';
+    show('wait-pot', !!money.stake);
+    show('wait', true);
+  }
+
   window.addEventListener('message', (e) => {
     const m = e.data || {};
-    if (m.kind === 'hello') msg(m.opponent ? 'ONLINE BATTLE vs ' + m.opponent + ' — waiting for both players…' : 'ONLINE BATTLE — waiting for an opponent to accept…', 0);
-    if (m.kind === 'waiting') msg(m.opponent ? 'Ready. Waiting for ' + m.opponent + ' to get in…' : 'Ready. Waiting for an opponent — the countdown starts when they get in.', 0);
+    setMoney(m.money);
+    if (m.kind === 'hello' || m.kind === 'waiting') waiting(m.opponent);
     if (m.kind === 'round') {
-      show($('msg'), false);
-      $('top').innerHTML = 'ROUND ' + m.round + ' &nbsp; <b>' + m.me + '</b> – ' + m.them + ' &nbsp; vs ' + m.opponent;
-      show($('top'), true);
+      ['wait', 'end', 'judge'].forEach((id) => show(id, false));
+      $('me-score').textContent = m.me; $('them-score').textContent = m.them;
+      $('them-name').textContent = m.opponent || '—';
+      if (m.myName) $('me-name').textContent = m.myName;
+      $('round').textContent = 'ROUND ' + m.round;
+      $('pot').textContent = money.stake ? sol(2 * money.stake) + ' SOL POT' : '';
+      show('bar', true);
     }
     if (m.kind === 'count') {
-      $('big').textContent = m.n > 0 ? m.n : 'FIGHT!';
-      show($('big'), true);
-      if (m.n === 0) setTimeout(() => show($('big'), false), 900);
+      const n = $('count-n');
+      n.textContent = m.n > 0 ? m.n : 'FIGHT!';
+      n.classList.toggle('go', !(m.n > 0));
+      replay(n); show('count', true);
+      later('count', m.n > 0 ? 1100 : 900, () => show('count', false));
+    }
+    if (m.kind === 'roundover') {
+      $('me-score').textContent = m.me; $('them-score').textContent = m.them;
+      const b = $('banner-big');
+      b.textContent = m.result === 'won' ? 'ROUND WON' : m.result === 'lost' ? 'ROUND LOST' : 'NO WINNER THIS ROUND';
+      b.className = 'big ' + (m.result === 'won' || m.result === 'lost' ? m.result : 'none');
+      $('banner-why').textContent = m.why || '';
+      replay($('banner')); show('banner', true);
+      later('banner', 3500, () => show('banner', false));
     }
     if (m.kind === 'edge') {
-      $('edge').textContent = m.left < 15 ? 'EDGE OF THE FIGHT AREA: ' + Math.max(0, m.left) + ' m' : '';
-      $('edge').className = m.left < 0 ? 'warn' : '';
-      show($('edge'), m.left < 15);
+      $('edge').textContent = m.left < 0 ? 'OUTSIDE THE FIGHT AREA. GET BACK IN' : 'EDGE OF THE FIGHT AREA: ' + m.left + ' m';
+      $('edge').classList.toggle('out', m.left < 0);
+      show('edge', m.left < 15);
     }
-    if (m.kind === 'judging') msg('RULE BREAK DETECTED — the server is checking…', 0);
-    if (m.kind === 'warn') msg('GET BACK IN THE FIGHT AREA — ' + m.seconds + ' seconds or you lose', 3000);
+    if (m.kind === 'warn' || m.kind === 'weaponwarn') {
+      $('warn').textContent = m.kind === 'warn' ? 'GET BACK IN THE FIGHT AREA: ' + m.seconds + ' s OR YOU LOSE'
+                                                : 'FIGHT GUN ONLY. PUT THAT GUN AWAY: ' + m.seconds + ' s OR YOU LOSE';
+      replay($('warn')); show('warn', true); later('warn', 3000, () => show('warn', false));
+    }
+    if (m.kind === 'track') {
+      if (m.off) { show('trk', false); }
+      else {
+        $('trk-a').style.transform = 'rotate(' + Math.round(m.deg) + 'deg)';
+        $('trk-d').textContent = m.dist + ' m';
+        $('trk-l').textContent = m.shot ? 'OPPONENT FIRED' : 'OPPONENT';
+        show('trk', true);
+      }
+    }
+    if (m.kind === 'keepout') { show('spec', true); later('spec', 4000, () => show('spec', false)); }
+    if (m.kind === 'judging') show('judge', true);
     if (m.kind === 'over') {
-      show($('top'), false); show($('edge'), false);
-      const r = m.result || {};
-      msg(r.outcome === 'win' ? 'BATTLE OVER — ' + (r.reason || '')
-        : r.outcome === 'forfeit' ? 'BOTH PLAYERS BROKE THE RULES — nobody is paid'
-        : r.outcome === 'cancelled' ? (r.reason || 'Challenge cancelled — your stake is refunded.')
-        : 'NO WINNER — both stakes refunded (' + (r.reason || '') + ')', 9000);
+      ['bar', 'wait', 'count', 'banner', 'warn', 'edge', 'judge', 'trk'].forEach((id) => show(id, false));
+      const r = m.result || {}, me = m.side, end = $('end');
+      const sc = r.score || [0, 0], mine = me === 'b' ? sc[1] : sc[0], theirs = me === 'b' ? sc[0] : sc[1];
+      let cls = 'even', title, amount = '', u = '';
+      if (r.outcome === 'win' && me && r.winner === me) {
+        cls = 'win'; title = 'VICTORY';
+        amount = money.stake ? '+' + sol(winLamports()) + ' SOL' : '';
+        u = (money.usd ? '~' + usd(winUsd()) + ' · ' : '') + 'on its way to your wallet';
+      } else if (r.outcome === 'win') {
+        cls = 'lose'; title = 'DEFEAT';
+        amount = money.stake ? '−' + sol(money.stake) + ' SOL' : '';
+        u = money.usd ? '~' + usd(money.usd) : '';
+      } else if (r.outcome === 'forfeit') {
+        cls = 'lose'; title = 'BOTH BROKE THE RULES';
+        amount = money.stake ? '−' + sol(money.stake) + ' SOL' : '';
+        u = 'Nobody is paid';
+      } else if (r.outcome === 'cancelled') {
+        title = 'CHALLENGE CANCELLED';
+        amount = money.stake ? sol(money.stake) + ' SOL' : '';
+        u = 'Your stake is refunded in full';
+      } else {
+        title = 'NO WINNER';
+        amount = money.stake ? sol(money.stake) + ' SOL' : '';
+        u = 'Both stakes are refunded in full';
+      }
+      const fin = (mine || theirs) ? mine + ' – ' + theirs : '';
+      end.className = 'card ' + cls;
+      $('end-title').textContent = title;
+      $('end-amount').textContent = amount; show('end-amount', !!amount);
+      $('end-usd').textContent = u;
+      $('end-final').textContent = fin; show('end-final', !!fin);
+      $('end-why').textContent = r.reason || '';
+      replay(end); show('end', true);
+      later('end', 12000, () => show('end', false));
     }
   });
 </script>

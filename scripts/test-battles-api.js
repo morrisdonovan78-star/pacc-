@@ -187,6 +187,7 @@ async function liveBattle(usd, nameA, nameB) {
   let cmd = readCmd();
   const sent = cmd.battles.find((b) => b.id === id);
   eq([sent && sent.a.name, sent && sent.b.name], [cl.body.name, nB], 'the game server is told the two secret names');
+  eq([sent && sent.stake > 0, sent && sent.usd > 0], [true, true], 'and the stake, for the players\' screens');
   eq(cmd.filesOk[id], {}, 'no file verdicts yet = not cleared to start');
   log('integrity: ' + cl.body.name + ' (id 7) ok: 3 files');
   log('integrity: ' + nB + ' (id 8) ok: 3 files');
@@ -330,6 +331,7 @@ async function liveBattle(usd, nameA, nameB) {
     eq((await api({ action: 'list' })).body.battles.find((x) => x.id === kid).status, 'open', 'a host waiting in the game server is not treated as gone');
     let wb = readCmd().battles.find((x) => x.id === kid);
     eq(wb && [wb.a.name, wb.b.name], [cn, ''], 'the game server is told to park the waiting host (no opponent yet)');
+    eq(wb && wb.stake > 0, true, 'with the stake, for the waiting screen');
     eq(readCmd().flags.some((f) => f.battle === kid), false, 'no cheat flags for a battle that has no opponent yet');
     // Accepting: the taker gets no link before staking.
     await api(signed('A', 'accept', kid, { name: 'Alice' }));
