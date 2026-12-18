@@ -35,7 +35,9 @@ const HOLD_MS = 3 * 60 * 1000;          // an accepter has this long to send the
 const HOST_GONE_MS = 90 * 1000;         // an open challenge whose host closed the page is cancelled + refunded
 const FUND_MS = 10 * 60 * 1000;         // a challenge never funded is dropped (no money involved)
 const LINK_MS = 15 * 60 * 1000;         // both fighters must have their game linked in this time, or both refunded
-const RESULT_MS = 45 * 60 * 1000;       // a live battle with no result from the server after this: both refunded
+const RESULT_MS = 45 * 60 * 1000;
+const INVITE_MS = 5 * 60 * 1000;        // a challenge made IN the game: both stakes must be in by then, or all refunded
+const SITE = (process.env.BATTLES_SITE || 'https://snakepot.com').replace(/\/+$/, '');       // a live battle with no result from the server after this: both refunded
 
 // ── helpers ─────────────────────────────────────────────────────────────────────────────────────────
 const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
@@ -103,6 +105,16 @@ async function withBattle(id, fn) {
 const linkable = (bt, side) => side === 'a'
   ? !!bt.a.funded && ['open', 'accepting', 'ready', 'live'].includes(bt.status)
   : side === 'b' && ['ready', 'live'].includes(bt.status);
+const other = (side) => (side === 'a' ? 'b' : 'a');
+// Which side a stake link's key opens (compared in constant time; a key is 32 hex digits).
+function keySide(bt, k) {
+  if (!/^[0-9a-f]{32}$/.test(k)) return null;
+  for (const s of ['a', 'b']) {
+    const want = Buffer.from(String((bt[s] && bt[s].key) || ''), 'utf8'), got = Buffer.from(k, 'utf8');
+    if (want.length === got.length && crypto.timingSafeEqual(want, got)) return s;
+  }
+  return null;
+}
 const note = (bt, text) => { bt.log = (bt.log || []).concat([{ t: Date.now(), text }]).slice(-40); };
 
 function view(bt, me) {
@@ -116,6 +128,8 @@ function view(bt, me) {
                           reason: bt.result.reason, paid: bt.paid || null } : null,
     holdLeft: bt.status === 'accepting' ? Math.max(0, bt.holdUntil - Date.now()) : 0,
     server: side ? SERVER_ADDR : undefined,
+    inGame: !!bt.game,
+    inviteLeft: bt.status === 'invite' ? Math.max(0, bt.inviteUntil - Date.now()) : 0,
   };
 }
 
@@ -146,6 +160,7 @@ module.exports = async function handler(req, res) {
       const bt = await load(id);
       if (!bt) { await kvZrem('ob:idx', id).catch(() => {}); continue; }
       if (['funding'].includes(bt.status)) continue;
+      if (bt.status === 'invite' && !(b.address && (bt.a.addr === b.address || (bt.b && bt.b.addr === b.address)))) continue;
       if (['done', 'cancelled', 'refunded', 'held'].includes(bt.status) && Date.now() - bt.updated > 10 * 60 * 1000) continue;
       out.push(view(bt, String(b.address || '')));
     }
@@ -163,7 +178,7 @@ module.exports = async function handler(req, res) {
 
   // ── signed actions ──
   const me = String(b.address || '');
-  if (['create', 'accept', 'cancel', 'fund', 'ticket'].includes(act)) {
+  if (['create', 'accept', 'cancel', 'fund', 'ticket', 'invite'].includes(act)) {
     if (!signedBy(b, act)) return res.status(401).json({ error: 'Your wallet signature did not check out — try again.' });
     if (await kvGet('ob:ban:' + me)) return res.status(403).json({ error: 'This wallet is banned from Online Battles for breaking the rules.' });
   }
@@ -222,12 +237,14 @@ module.exports = async function handler(req, res) {
       const side = bt.a.addr === me ? 'a' : bt.b && bt.b.addr === me ? 'b' : null;
       // A stake that arrives for a slot that is no longer this wallet's (hold ran out, battle cancelled) goes
       // straight back: it is registered, so it can be refunded, and nothing else can spend it.
-      const stillValid = side === 'a' ? ['funding', 'open', 'accepting'].includes(bt.status) || bt.a.funded
-                       : side === 'b' ? (bt.status === 'accepting' || bt.b.funded) : false;
+      const stillValid = side === 'a' ? ['funding', 'open', 'accepting'].includes(bt.status) || bt.a.funded || (bt.game && bt.status === 'invite')
+                       : side === 'b' ? (bt.status === 'accepting' || bt.b.funded || (bt.game && bt.status === 'invite')) : false;
       if (!side || !stillValid) return { refund: true };
       if (!bt[side].funded) { bt[side].funded = true; note(bt, bt[side].name + ' staked'); }
       if (side === 'a' && bt.status === 'funding') { bt.status = 'open'; await kvSet('ob:seen:' + bt.id + ':' + me, String(Date.now()), 3600); }
       if (bt.a.funded && bt.b && bt.b.funded && ['open', 'accepting'].includes(bt.status)) { bt.status = 'ready'; bt.readyAt = Date.now(); note(bt, 'both staked'); }
+      // Made in the game: both players are already in it under the names the server gave, so it goes live at once.
+      if (bt.game && bt.status === 'invite' && bt.a.funded && bt.b.funded) { bt.status = 'live'; bt.readyAt = bt.liveAt = Date.now(); note(bt, 'both staked: sent to the game server'); }
       await save(bt);
     });
     if (r.out && r.out.refund) {
@@ -248,6 +265,35 @@ module.exports = async function handler(req, res) {
     if (r.missing) return res.status(404).json({ error: 'not found' });
     if (r.out && r.out.err) return res.status(r.out.code).json({ error: r.out.err });
     return res.status(200).json({ ok: true, battle: view(r.bt, me) });
+  }
+
+  // ── a challenge made in the game ──
+  // invite-view {id, k}: what the stake link shows before the wallet signs anything. k is that side's one-time key,
+  // sent only to that player's game; without it nothing is shown.
+  if (act === 'invite-view') {
+    const bt = await load(String(b.id || ''));
+    const side = bt && bt.game ? keySide(bt, String(b.k || '')) : null;
+    if (!side) return res.status(404).json({ error: 'This challenge link is not valid. Send the challenge again in the game.' });
+    const o = other(side);
+    return res.status(200).json({ ok: true, side, status: bt.status, usd: bt.usd, stake: bt.stake,
+      me: bt[side].gameName, them: bt[o].gameName, claimedByOther: !!bt[side].addr && bt[side].addr !== String(b.address || ''),
+      left: bt.status === 'invite' ? Math.max(0, bt.inviteUntil - Date.now()) : 0, battle: view(bt, String(b.address || '')) });
+  }
+  // invite {id, k, name} (signed): this wallet stakes for that side. Returns the deposit to send, like accept.
+  if (act === 'invite') {
+    const r = await withBattle(String(b.id || ''), async (bt) => {
+      const side = bt.game ? keySide(bt, String(b.k || '')) : null;
+      if (!side) return { err: 'This challenge link is not valid. Send the challenge again in the game.', code: 404 };
+      if (bt.status !== 'invite' || Date.now() > bt.inviteUntil) return { err: 'This challenge has ended. Send a new one in the game.', code: 409 };
+      if (bt[other(side)].addr === me) return { err: 'You cannot fight yourself.', code: 409 };
+      if (bt[side].addr && bt[side].addr !== me) return { err: 'Another wallet is already staking for this side.', code: 409 };
+      if (!bt[side].addr) { bt[side].addr = me; bt[side].name = cleanName(b.name); note(bt, bt[side].gameName + ' stakes from ' + bt[side].name); await save(bt); }
+      return { side };
+    });
+    if (r.busy) return res.status(429).json({ error: 'busy — try again', retry: true });
+    if (r.missing) return res.status(404).json({ error: 'This challenge link is not valid. Send the challenge again in the game.' });
+    if (r.out && r.out.err) return res.status(r.out.code).json({ error: r.out.err });
+    return res.status(200).json({ ok: true, battle: view(r.bt, me), deposit: { lamports: r.bt.stake, memo: 'ob:' + r.bt.id, to: require('./settle').escrowAddress() } });
   }
 
   // ticket: the Fight button. A one-time code the browser hands to the PC app through onlinebattles://.
@@ -362,7 +408,7 @@ async function bridgeTick() {
     }
     readIntegrity();
     const ids = ((await kvZrevrange('ob:idx', 0, 199)) || []).filter((_, i) => i % 2 === 0);
-    const cmd = { battles: [], ack: [], flags: [], filesOk: {}, cancel: [] };
+    const cmd = { battles: [], ack: [], flags: [], filesOk: {}, cancel: [], invites: {} };
     const now = Date.now();
     // A host who linked their game before an opponent arrived: the game server parks them in the arena. The
     // opponent's name follows once they link too (the battle then turns live and is sent in full below).
@@ -381,6 +427,11 @@ async function bridgeTick() {
       // battle and is refunded at once; dropping it alone left an invisible 'open' battle nothing would ever refund.
       if (bt0.status === 'funding' && now - bt0.created > FUND_MS) {
         await withBattle(id, async (bt) => { if (bt.status === 'funding') { bt.status = 'cancelled'; note(bt, 'never staked'); await save(bt); } });
+        continue;
+      }
+      // Made in the game and not fully staked in time: every stake paid is refunded.
+      if (bt0.status === 'invite') {
+        if (now > bt0.inviteUntil) await withBattle(id, async (bt) => { if (bt.status === 'invite') await cancelOpen(bt, 'both stakes were not in within ' + (INVITE_MS / 60000) + ' minutes'); });
         continue;
       }
       if (bt0.status === 'accepting' && bt0.holdUntil < now && !(bt0.b && bt0.b.funded)) {
@@ -426,11 +477,45 @@ async function bridgeTick() {
     }
     // Results the server still lists that are already settled: acknowledge them so they are dropped.
     for (const r of serverState.results || []) if (!cmd.ack.includes(r.id)) { const bt = await load(r.id); if (bt && bt.status !== 'live') cmd.ack.push(r.id); }
+    // In-game challenges last, so a refund made above this tick is what the game server hears now.
+    if (state) await takeInvites(state.invites, cmd);
     const tmp = path.join(DATA, 'commands.json.tmp');
     fs.writeFileSync(tmp, JSON.stringify(cmd));
     fs.renameSync(tmp, path.join(DATA, 'commands.json'));
   } catch (e) { console.error('[battles] bridge', e && e.message); }
   finally { bridgeBusy = false; }
+}
+
+// A challenge one player sent another IN the game and the other accepted, as the game server reports it. Each
+// becomes a battle once (ob:gi:<the server's id>); each side gets a one-time key for its stake link, which only the
+// game server sees (commands.json, on this box) and sends to that player's game alone. The names and addresses are
+// the game server's own, so the fight is between the two players who are in the game.
+async function takeInvites(list, cmd) {
+  for (const inv of Array.isArray(list) ? list : []) {
+    const gid = String((inv && inv.id) || '');
+    if (!/^[0-9a-z]{6,24}$/.test(gid) || !inv.a || !inv.b || !inv.a.name || !inv.b.name || inv.a.name === inv.b.name) continue;
+    let id = await kvGet('ob:gi:' + gid);
+    if (!id) {
+      const usd = Math.round(Number(inv.usd) * 100) / 100;
+      if (!(usd >= MIN_USD) || usd > MAX_USD) { cmd.invites[gid] = { status: 'cancelled', why: 'The stake must be $' + MIN_USD.toFixed(2) + ' to $' + MAX_USD + '.' }; continue; }
+      const price = await solPrice();
+      if (!price) continue;                            // try again on the next tick
+      id = 'ob-' + crypto.randomBytes(6).toString('hex');
+      const side = (x) => ({ addr: '', name: '', gameName: String(x.name).replace(/_[0-9a-f]{6}$/, '').slice(0, 24),
+                             fightName: String(x.name), ip: ipv4(String(x.ip || '')), key: crypto.randomBytes(16).toString('hex') });
+      const bt = { id, game: gid, usd, stake: Math.floor((usd / price) * 1e9), price, created: Date.now(), status: 'invite',
+                   inviteUntil: Date.now() + INVITE_MS, a: side(inv.a), b: side(inv.b), log: [] };
+      note(bt, 'challenge in the game: ' + bt.a.gameName + ' vs ' + bt.b.gameName + ' for $' + usd);
+      if (!(await kvSetNX('ob:gi:' + gid, id, TTL))) continue;   // another tick made it first
+      await save(bt); await kvZadd('ob:idx', Date.now(), id);
+    }
+    const bt = await load(id);
+    if (!bt) continue;
+    const link = (s) => SITE + '/games/online-battles?invite=' + bt.id + '&k=' + bt[s].key;
+    cmd.invites[gid] = { battle: bt.id, status: bt.status === 'invite' ? 'staking' : bt.status, usd: bt.usd, stake: bt.stake,
+                         left: bt.status === 'invite' ? Math.max(0, bt.inviteUntil - Date.now()) : 0,
+                         a: { link: link('a'), staked: !!bt.a.funded }, b: { link: link('b'), staked: !!bt.b.funded } };
+  }
 }
 
 async function refundBoth(bt, why) {

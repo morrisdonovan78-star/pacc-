@@ -358,6 +358,72 @@ async function liveBattle(usd, nameA, nameB) {
     writeState({ players: [], battles: [], results: [{ id: kid, outcome: 'refund', reason: 'test', flags: [] }] });
     await bridgeTick();
   }
+  // ── a challenge made IN the game: the game server reports it, each player stakes through their own link ──
+  {
+    const gi = (id, usd, an, bn) => ({ id, usd, a: { name: an, ip: '198.51.100.7' }, b: { name: bn, ip: '198.51.100.8' } });
+    writeState({ players: [{ name: 'Rico' }, { name: 'Vee' }], battles: [], results: [], invites: [gi('g1abcdef', 0.5, 'Rico', 'Vee')] });
+    await bridgeTick();
+    let ci = readCmd().invites.g1abcdef;
+    eq(!!(ci && ci.status === 'staking' && ci.a.link && ci.b.link && ci.a.link !== ci.b.link), true, 'each player gets their own stake link');
+    const bid = ci.battle, ka = /k=([0-9a-f]{32})/.exec(ci.a.link)[1], kb = /k=([0-9a-f]{32})/.exec(ci.b.link)[1];
+    eq(ci.a.link.startsWith('https://snakepot.com/games/online-battles?invite=' + bid + '&k='), true, 'the link opens that challenge on snakepot');
+    await bridgeTick();
+    eq(readCmd().invites.g1abcdef.battle, bid, 'the same challenge reported again is one battle, not two');
+    eq((await api({ action: 'list' })).body.battles.some((x) => x.id === bid), false, 'it is not listed for everyone while it is being staked');
+    eq((await api({ action: 'invite-view', id: bid, k: '0'.repeat(32) })).code, 404, 'a wrong key shows nothing');
+    const v = await api({ action: 'invite-view', id: bid, k: ka });
+    eq([v.body.side, v.body.me, v.body.them, v.body.usd], ['a', 'Rico', 'Vee', 0.5], 'the link shows who, against whom, for how much');
+    eq((await api({ action: 'invite', id: bid, k: ka, address: addrOf('A'), name: 'Alice' })).code, 401, 'staking needs a wallet signature');
+    eq((await api(signed('A', 'invite', bid, { k: 'f'.repeat(32), name: 'Alice' }))).code, 404, 'and the right key');
+    const ia = await api(signed('A', 'invite', bid, { k: ka, name: 'Alice' }));
+    eq(ia.body.ok && ia.body.deposit.lamports > 0, true, 'A\'s wallet is asked for the stake');
+    eq((await api(signed('A', 'invite', bid, { k: kb, name: 'Alice' }))).code, 409, 'one wallet cannot stake both sides');
+    eq((await api(signed('C', 'invite', bid, { k: ka, name: 'Cat' }))).code, 409, 'another wallet cannot take a side already being staked');
+    const gst = ia.body.deposit.lamports;
+    await api(signed('A', 'fund', bid, { depositSig: payTx('A', gst) }));
+    eq((await api({ action: 'invite-view', id: bid, k: ka, address: addrOf('A') })).body.status, 'invite', 'one stake in: still waiting for the other');
+    await bridgeTick();
+    eq(readCmd().battles.some((x) => x.id === bid), false, 'the game server is not told to fight before both stakes are in');
+    eq(readCmd().invites.g1abcdef.a.staked, true, 'but it knows A has staked');
+    await api(signed('B', 'invite', bid, { k: kb, name: 'Bob' }));
+    const fb = await api(signed('B', 'fund', bid, { depositSig: payTx('B', gst) }));
+    eq(fb.body.battle && fb.body.battle.status, 'live', 'both stakes in: live at once (both are already in the game)');
+    eq(fb.body.battle.inGame, true, 'and the page knows it was made in the game');
+    await bridgeTick();
+    const sb = readCmd().battles.find((x) => x.id === bid);
+    eq(sb && [sb.a.name, sb.a.ip, sb.b.name, sb.b.ip], ['Rico', '198.51.100.7', 'Vee', '198.51.100.8'], 'the fight is between the two players the game server named');
+    const s1 = net.sends.length;
+    writeState({ players: [], battles: [], results: [{ id: bid, outcome: 'win', winner: 'b', reason: 'test', flags: [] }], invites: [gi('g1abcdef', 0.5, 'Rico', 'Vee')] });
+    await bridgeTick();
+    const pot = 2 * gst, fee = Math.floor(pot * 0.10);
+    eq(net.sends.length - s1, 1, 'one payout');
+    eq(net.sends[net.sends.length - 1], [{ to: addrOf('B'), lamports: pot - fee }, { to: FEE_WALLET, lamports: fee - 5000 }], 'the wallet that staked for the winner gets the pot minus 10%');
+
+    // Not fully staked in time: what was staked comes back, and a stake after that too.
+    writeState({ players: [], battles: [], results: [], invites: [gi('g2abcdef', 1, 'Rico', 'Vee')] });
+    await bridgeTick();
+    ci = readCmd().invites.g2abcdef;
+    const bid2 = ci.battle, ka2 = /k=([0-9a-f]{32})/.exec(ci.a.link)[1], kb2 = /k=([0-9a-f]{32})/.exec(ci.b.link)[1];
+    const st2 = (await api(signed('A', 'invite', bid2, { k: ka2, name: 'Alice' }))).body.deposit.lamports;
+    const a0 = sentTo(addrOf('A'));
+    await api(signed('A', 'fund', bid2, { depositSig: payTx('A', st2) }));
+    await api(signed('B', 'invite', bid2, { k: kb2, name: 'Bob' }));   // B opens the stake but pays too late
+    const r2 = JSON.parse(await kvGet('ob:b:' + bid2)); r2.inviteUntil = Date.now() - 1; await kvSet('ob:b:' + bid2, JSON.stringify(r2));
+    await bridgeTick();
+    eq(sentTo(addrOf('A')) - a0, st2, 'not both staked in time: the stake paid is refunded in full');
+    eq(readCmd().invites.g2abcdef.status, 'cancelled', 'and the game server is told it is off');
+    eq((await api(signed('B', 'invite', bid2, { k: kb2, name: 'Bob' }))).code, 409, 'the other side cannot stake after that');
+    const bLate = sentTo(addrOf('B'));
+    eq((await api(signed('B', 'fund', bid2, { depositSig: payTx('B', st2) }))).body.refunded, true, 'a stake that lands after the deadline comes straight back');
+    eq(sentTo(addrOf('B')) - bLate, st2, 'in full');
+
+    // Bad reports from the game server make nothing.
+    writeState({ players: [], battles: [], results: [], invites: [gi('g3abcdef', 0.10, 'Rico', 'Vee'), gi('g4abcdef', 1, 'Rico', 'Rico')] });
+    await bridgeTick();
+    eq(readCmd().invites.g3abcdef.status, 'cancelled', 'an in-game challenge under $0.25 is refused');
+    eq(readCmd().invites.g4abcdef, undefined, 'a player cannot challenge themself');
+  }
+
   // ── a result for a battle the service does not run is ignored ──
   const s0 = net.sends.length;
   writeState({ players: [], battles: [], results: [{ id: 'ob-000000000000', outcome: 'win', winner: 'a', flags: [] }] });

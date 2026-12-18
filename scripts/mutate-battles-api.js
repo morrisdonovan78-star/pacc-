@@ -34,6 +34,16 @@ const breaks = [
   ['hold never expires', "if (bt0.status === 'accepting' && bt0.holdUntil < now", "if (false && bt0.status === 'accepting'"],
   ['larp line with a mod file accepted', "why.trim() === LARP_ONLY_VERDICT", "why.includes(LARP_ONLY_VERDICT)"],
   ['larp layout refused', "const larpLayout = m[3] !== 'ok' && why.trim() === LARP_ONLY_VERDICT;", 'const larpLayout = false;'],
+  ['in-game key not checked', "const side = bt.game ? keySide(bt, String(b.k || '')) : null;", "const side = bt.game ? (keySide(bt, String(b.k || '')) || 'a') : null;"],
+  ['one wallet both sides', 'if (bt[other(side)].addr === me) return', 'if (false) return'],
+  ['in-game side taken over', 'if (bt[side].addr && bt[side].addr !== me) return', 'if (false) return'],
+  ['in-game challenge never expires', 'if (now > bt0.inviteUntil) await withBattle', 'if (false) await withBattle'],
+  ['in-game live on one stake', "if (bt.game && bt.status === 'invite' && bt.a.funded && bt.b.funded)", "if (bt.game && bt.status === 'invite' && (bt.a.funded || bt.b.funded))"],
+  ['late in-game stake kept', "bt.b.funded || (bt.game && bt.status === 'invite'))", 'bt.b.funded || bt.game)'],
+  ['in-game challenge listed publicly', "      if (bt.status === 'invite' && !(b.address", "      if (false && !(b.address"],
+  ['in-game stake under minimum', 'if (!(usd >= MIN_USD) || usd > MAX_USD) { cmd.invites[gid]', 'if (false) { cmd.invites[gid]'],
+  ['self-challenge in game', '|| inv.a.name === inv.b.name) continue;', ') continue;'],
+  ['in-game challenge made twice', "let id = await kvGet('ob:gi:' + gid);", 'let id = null;'],
 ];
 let survived = 0;
 try {
