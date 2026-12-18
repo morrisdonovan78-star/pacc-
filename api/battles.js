@@ -319,6 +319,7 @@ module.exports._internals = { signedBy, cancelOpen, settleCall };
 // Integrity: the game server's own game-file check, read from its log. A fighter must have an "ok" verdict
 // (their game reported its files, and only the installer's are loaded) before the countdown, and any
 // "would be refused" verdict during the battle loses it.
+const LARP_ONLY_VERDICT = 'the report does not name a loaded mods\\vimp.asi';
 const integrity = new Map();   // name -> { ok: bool, why, t }
 let logPos = {};
 function readIntegrity() {
@@ -339,7 +340,12 @@ function readIntegrity() {
       // 'sent no report' / 'cannot be read' are not mods: such a game just cannot start a fight (no 'ok' line), which
       // ends in a full refund if it never clears. Anything else (a file that is not VI:MP's) is cheating.
       const noReport = /sent no report|cannot be read/i.test(why);
-      integrity.set(m[1], { ok: m[3] === 'ok', flag: m[3] !== 'ok' && !noReport, why, t: Date.now(), id: Number(m[2]) });
+      // Under larp (how every Online Battles player runs) VI:MP's client is loaded as the layer's mods\vimp.dll, and
+      // the server finds its own file by the NAME vimp.asi only, so it always says this, and nothing else when the
+      // rest of the report is clean. That one reason ALONE is the larp layout, not a mod. Anything more on the line
+      // (another file, a changed one, a blocked one) is still cheating.
+      const larpLayout = m[3] !== 'ok' && why.trim() === LARP_ONLY_VERDICT;
+      integrity.set(m[1], { ok: m[3] === 'ok' || larpLayout, flag: m[3] !== 'ok' && !noReport && !larpLayout, why, t: Date.now(), id: Number(m[2]) });
     }
   }
 }

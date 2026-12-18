@@ -197,6 +197,17 @@ async function liveBattle(usd, nameA, nameB) {
   await bridgeTick(); cmd = readCmd();
   eq(cmd.filesOk[id].a === true, false, 'a game with no file report is not cleared to start');
   eq(cmd.flags.some((f) => f.battle === id && f.side === 'a'), false, 'but it is not called a cheater (it is not a mod)');
+  // The line every larp player gets (copied from the live server log, 2026-12-18): VI:MP's client is the layer's
+  // vimp.dll, and the server finds it by the name vimp.asi only. Alone it is the larp layout, not a mod.
+  log('integrity: ' + cl.body.name + ' (id 7) would be refused: the report does not name a loaded mods\\vimp.asi (nobody is put out for their game files for now)');
+  log('integrity: ' + nB + ' (id 8) ok: 3 files');
+  await bridgeTick(); cmd = readCmd();
+  eq(cmd.filesOk[id], { a: true, b: true }, 'the larp layout alone is cleared to start');
+  eq(cmd.flags.some((f) => f.battle === id), false, 'and nobody is called a cheater for it');
+  log('integrity: ' + cl.body.name + ' (id 7) would be refused: mods\\menu.asi (abc) is not part of VI:MP; the report does not name a loaded mods\\vimp.asi (nobody is put out for their game files for now)');
+  await bridgeTick(); cmd = readCmd();
+  eq(cmd.flags.some((f) => f.battle === id && f.side === 'a' && /menu\.asi/.test(f.what)), true, 'the larp line with a mod file on it is still cheating');
+  eq(cmd.filesOk[id].a === true, false, 'and is not cleared to start');
   log('integrity: ' + cl.body.name + ' (id 7) ok: 3 files');
   log('integrity: ' + nB + ' (id 8) would be refused: mods\\menu.asi (abc) is not part of VI:MP (nobody is put out for their game files for now)');
   await bridgeTick(); cmd = readCmd();

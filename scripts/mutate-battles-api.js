@@ -32,6 +32,8 @@ const breaks = [
   ['host linked before staking', "? !!bt.a.funded && ['open',", "? ['funding', 'open',"],
   ['waiting host not parked', "        else waitIn(bt0);\n", ''],
   ['hold never expires', "if (bt0.status === 'accepting' && bt0.holdUntil < now", "if (false && bt0.status === 'accepting'"],
+  ['larp line with a mod file accepted', "why.trim() === LARP_ONLY_VERDICT", "why.includes(LARP_ONLY_VERDICT)"],
+  ['larp layout refused', "const larpLayout = m[3] !== 'ok' && why.trim() === LARP_ONLY_VERDICT;", 'const larpLayout = false;'],
 ];
 let survived = 0;
 try {
