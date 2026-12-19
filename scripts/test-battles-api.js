@@ -368,7 +368,7 @@ async function liveBattle(usd, nameA, nameB) {
     const bid = ci.battle, ka = /k=([0-9a-f]{32})/.exec(ci.a.link)[1], kb = /k=([0-9a-f]{32})/.exec(ci.b.link)[1];
     eq(ci.a.link.startsWith('https://snakepot.com/games/online-battles?invite=' + bid + '&k='), true, 'the link opens that challenge on snakepot');
     await bridgeTick();
-    eq(readCmd().invites.g1abcdef.battle, bid, 'the same challenge reported again is one battle, not two');
+    eq((readCmd().invites.g1abcdef || {}).battle, bid, 'the same challenge reported again is one battle, not two, and its links are still sent');
     eq((await api({ action: 'list' })).body.battles.some((x) => x.id === bid), false, 'it is not listed for everyone while it is being staked');
     eq((await api({ action: 'invite-view', id: bid, k: '0'.repeat(32) })).code, 404, 'a wrong key shows nothing');
     const v = await api({ action: 'invite-view', id: bid, k: ka });

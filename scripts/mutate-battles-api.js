@@ -20,7 +20,7 @@ const breaks = [
   ['two takers', "      if (bt.status !== 'open') return { err: 'Someone else took this battle.', code: 409 };", ''],
   ['anyone can cancel', "      if (bt.a.addr !== me) return { err: 'Only the host can cancel.', code: 403 };", ''],
   ['outsider gets a link', "      if (!side) return { err: 'Not your battle.', code: 403 };", "      if (!side) return { ticket: 'x' };"],
-  ['minimum stake off', "if (!(usd >= MIN_USD) || usd > MAX_USD)", 'if (false)'],
+  ['minimum stake off', "if (!(usd >= MIN_USD) || usd > MAX_USD) return res.status(400)", 'if (false) return res.status(400)'],
   ['unlinked never refunded', "if (bt0.status === 'ready' && now - bt0.readyAt > LINK_MS)", 'if (false)'],
   // (Not listed: settleResult's own "status !== live" guard. It is the third layer — the bridge only hands it live
   //  battles, and settle.js's pay flags refuse a second payout, tested in test-online-battles.js — so breaking it
