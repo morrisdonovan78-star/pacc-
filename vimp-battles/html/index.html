@@ -235,8 +235,10 @@
     replay(t); show('toast', true);
     if (ms) later('toast', ms, () => show('toast', false)); else clearTimeout(timers.toast);
   }
+  let busy = false;
   function refreshSend() {
     const b = $('send');
+    if (busy) { b.disabled = true; b.textContent = 'In a battle now'; return; }
     b.disabled = !pick.to;
     b.textContent = pick.to ? 'Challenge ' + pick.name + ' · ' + dollars(pick.usd) : 'Pick a player';
   }
@@ -306,8 +308,10 @@
       menuOpen = !!m.open; show('menu', menuOpen); if (menuOpen) show('aim', false);
       if (menuOpen) {
         pick.to = m.target ? m.target.id : null; pick.name = m.target ? m.target.name : '';
+        busy = !!m.busy;
         renderAmounts(m.amounts, m.minUsd, m.maxUsd); refreshSend();
         show('menu-pick', true); menuStatus('', '');
+        if (busy) menuStatus('wait', 'You are in a battle', 'You can look around here; challenges open again once this battle ends.');
         if (m.staking) menuStatus('wait', 'Stake ' + dollars(m.staking.usd) + ' vs ' + m.staking.name, 'Finish staking on snakepot.com in your browser. The fight starts here once both stakes are in.', true);
         if (m.incoming) show('inv', true);
       }

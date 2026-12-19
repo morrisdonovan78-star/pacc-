@@ -214,6 +214,8 @@ RegisterNetEvent('battles:round', function(r)
     -- The server starts the fight (countdown + 2) seconds after sending this, so the freeze ends then too, however
     -- long getting onto the spot took: both players are let go together, and never before the server's own count.
     local fightAt = GetGameTimer() + (r.countdown + 2) * 1000
+    onFightStart()                          -- the Battles panel closes
+    TriggerEvent('battles:fightstart')      -- and the phone (vimp-phone), so the mouse is back for the round
     CreateThread(function()
         local ped = placeAt(r.spawn)
         -- Same health and the same gun for both.
@@ -400,12 +402,14 @@ local incoming = nil       -- { id, from, name, usd, untilAt } a challenge waiti
 local staking = nil        -- { id, url, usd, name, untilAt, opened } a challenge both accepted, being staked
 
 local function openMenu(target)
-    if inFight then return end
+    -- During a round the mouse stays with the fight. While waiting for an opponent the panel opens, to look at, but
+    -- a fighter cannot send a challenge (the server refuses it too).
+    if fighting then return end
     menuOpen = true
     SetNuiFocus(true, true)
     TriggerServerEvent('battles:who')
     ui({ kind = 'menu', open = true, target = target or aimed, incoming = incoming, staking = staking,
-         amounts = B.invite.amounts, minUsd = B.invite.minUsd, maxUsd = B.invite.maxUsd })
+         amounts = B.invite.amounts, minUsd = B.invite.minUsd, maxUsd = B.invite.maxUsd, busy = inFight })
 end
 local function closeMenu()
     menuOpen = false
