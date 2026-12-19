@@ -154,6 +154,27 @@ local function finish(bt, outcome, winner, reason)
         end
     end
     release(bt)
+    -- Caught cheating: one log line each (who, which battle, the rule and its numbers), a message on their screen,
+    -- snakepot.com opened in their browser, and after Battles.caughtKickSeconds they are put off the server (VI-MP
+    -- cannot close a game). Calibration: the line and the message only, nobody is put off, and both are refunded.
+    for _, side in ipairs({ 'a', 'b' }) do
+        local why = bt.cheaters and bt.cheaters[side]
+        if why then
+            local f = bt[side]
+            log('CHEATER %s: %s (snakepot name %s, address %s) broke the rule: %s. Outcome: %s', bt.id, f.name,
+                shown(f), f.ip ~= '' and f.ip or '?', why,
+                bt.calibrate and 'CALIBRATION, not put off, both refunded' or ('stake lost, ' .. outcome .. ', put off the server'))
+            if f.id and GetPlayerName(f.id) then
+                TriggerClientEvent('battles:caught', f.id, { why = why, test = bt.calibrate == true, url = B.invite.site .. 'games/online-battles' })
+                if not bt.calibrate then
+                    local id = f.id
+                    SetTimeout(B.caughtKickSeconds * 1000, function()
+                        if GetPlayerName(id) then DropPlayer(id, 'Online Battles: caught cheating (' .. why .. '). Your stake is lost.') end
+                    end)
+                end
+            end
+        end
+    end
 end
 
 -- A fighter caught breaking the rules loses the whole fight and the other wins it. The verdict waits
@@ -256,7 +277,8 @@ AddEventHandler('weaponDamageEvent', function(sender, data)
     -- fight can hurt a fighter. Whatever else the hit means, it does no damage.
     local crossing = (fs and ts ~= other(fs)) or (ts and fs ~= other(ts))
     if crossing then CancelEvent() end
-    if not (live(bt) or judging(bt)) then return end
+    -- Before a round runs (waiting, both parked, between rounds) no hit between the two counts or does any damage.
+    if not (live(bt) or judging(bt)) then if not crossing then CancelEvent() end return end
     if fs then
         -- Checks on the SHOOTER, whatever they hit.
         bt.shotAt[fs] = now()

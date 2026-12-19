@@ -12,6 +12,7 @@ Battles.showUpSeconds = 14
 Battles.roundSeconds = 30
 Battles.debug = false
 Battles.otherGunGraceSeconds = 1
+Battles.caughtKickSeconds = 1
 Battles.invite.answerSeconds = 2
 Battles.invite.cooldownSeconds = 1
 Battles.calibrate = false   -- the tests check real verdicts; test 22 makes one battle a calibration one
@@ -77,7 +78,8 @@ local function idOf(name) for id, p in pairs(P) do if p.name == name then return
 local function leave(name) local id = idOf(name); if id then source = id; H.playerDropped(); P[id] = nil end end
 local function hit(from, to, dmg, weapon) H.weaponDamageEvent(idOf(from), { hitGlobalId = idOf(to), weaponDamage = dmg, weaponType = weapon or W }) end
 local function die(name) source = idOf(name); H.playerDied() end
-local function move(name, dx, dy) local p = P[idOf(name)]; p.pos = { x = p.pos.x + dx, y = p.pos.y + dy, z = p.pos.z } end
+-- A player put off the server (a caught cheater) can no longer move: nothing happens.
+local function move(name, dx, dy) local p = P[idOf(name) or -1]; if not p then return end; p.pos = { x = p.pos.x + dx, y = p.pos.y + dy, z = p.pos.z } end
 local function stateNow() local s = files['data/state.json'] return s and json.decode(s) or {} end
 local function result(id) for _, r in ipairs(stateNow().results or {}) do if r.id == id then return r end end end
 local function phase(id) for _, b in ipairs(stateNow().battles or {}) do if b.id == id then return b.phase end end end
@@ -339,6 +341,13 @@ CreateThread(function()
             local r = result('t-cal')
             check('22 calibration: a cheat verdict becomes a refund', r and r.outcome == 'refund' and r.winner == nil, r and r.outcome)
             check('22 calibration: no flags leave the server (nobody banned)', r and #r.flags == 0, r and #r.flags)
+            local idA = idOf('A26')
+            local cA = events('battles:caught', idA)[1]
+            check('22 calibration: the cheater is still told why, marked as a test', cA and cA.data.test == true and #tostring(cA.data.why) > 0)
+            Wait(2500)
+            local dropped = false
+            for _, e in ipairs(sent) do if e.ev == 'DROP' and e.id == idA then dropped = true end end
+            check('22 calibration: nobody is put off the server', not dropped and P[idA] ~= nil)
         end,
         -- 23. Another gun out: a warning first; put away in time it is nothing, kept out it loses.
         function()
@@ -516,11 +525,36 @@ CreateThread(function()
             check('32 a snakepot name is cleaned before it is shown', ra.data.opponent == 'bRival/b', tostring(ra.data.opponent))
             check('32 both get the lower full health', ra.data.health == 200 and rb.data.health == 200, tostring(ra.data.health) .. '/' .. tostring(rb.data.health))
             local bt2 = battle('t-hp2', 'A33', 'B33'); local a2 = join('A33', bt2.a.ip); local b2 = join('B33', bt2.b.ip)
-            P[a2].maxHealth = 1e9; P[b2].maxHealth = 250; pushCommands()
+            P[a2].maxHealth = 1; P[b2].maxHealth = 250; pushCommands()
             fighting('t-hp2')
             local r3 = events('battles:round', a2)[1]
             check('32 no snakepot name: the VI-MP name', r3.data.opponent == 'B33' and r3.data.myName == 'A33', tostring(r3.data.opponent))
             check('32 a silly full health is ignored', r3.data.health == 250, tostring(r3.data.health))
+        end,
+        -- 33. Before the round: both fighters here but not yet ready, a hit between them is cancelled.
+        function()
+            local bt = battle('t-prehit', 'A35', 'B35'); local a = join('A35', bt.a.ip); local b = join('B35', bt.b.ip)
+            P[b].neverReady = true; pushCommands()
+            Wait(2500)
+            check('33 still waiting', phase('t-prehit') == 'waiting', phase('t-prehit'))
+            local c0 = cancels
+            hit('A35', 'B35', 30)
+            check('33 a hit before the round does no damage', cancels > c0, cancels - c0)
+            check('33 and is not a result', result('t-prehit') == nil)
+        end,
+        -- 34. Caught cheating (not calibration): told why, sent to snakepot.com, put off the server; the other is not.
+        function()
+            local bt = battle('t-caught', 'A36', 'B36'); local a = join('A36', bt.a.ip); local b = join('B36', bt.b.ip); pushCommands()
+            fighting('t-caught'); hit('A36', 'B36', 400)
+            waitFor(function() return result('t-caught') ~= nil end)
+            local c = events('battles:caught', a)[1]
+            check('34 the cheater is told why', c and c.data.test == false and tostring(c.data.why):find('damage') ~= nil, c and c.data.why)
+            check('34 and sent to snakepot.com', c and c.data.url:sub(1, #Battles.invite.site) == Battles.invite.site)
+            check('34 the other player is not told they cheated', #events('battles:caught', b) == 0)
+            check('34 the cheater is put off the server, with the reason', waitFor(function()
+                for _, e in ipairs(sent) do if e.ev == 'DROP' and e.id == a and tostring(e.why):find('cheating') then return true end end
+            end, 4000))
+            check('34 the other player stays', P[b] ~= nil)
         end,
         -- 17. An impostor connecting with a fighter's name from another address is refused.
         function()

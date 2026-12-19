@@ -43,6 +43,10 @@
   #wait .sub { font-size: 12.5px; line-height: 1.35; color: #aeb5c4; }
   #wait .chip { margin-top: 9px; padding: 4px 10px; font-size: 12.5px; }
 
+  #caught.card { border: 1px solid rgba(255,77,94,.45); max-width: 640px; z-index: 30; }
+  #caught .sub { margin-top: 4px; }
+  #caught .chip { border-radius: 12px; padding: 9px 16px; line-height: 1.35; }
+
   /* Countdown */
   #count { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
   #count .n { font-size: 220px; font-weight: 900; text-shadow: 0 10px 50px rgba(0,0,0,.85), 0 0 40px rgba(25,230,140,.35); animation: count 1s ease-out; }
@@ -190,6 +194,12 @@
   <div class="bar"><i id="inv-bar" style="width:100%"></i></div>
 </div>
 <div id="toast" class="hide"><div class="h" id="toast-h"></div><div class="s" id="toast-s"></div></div>
+<div id="caught" class="card hide">
+  <div class="tag" style="color:var(--red)">ONLINE BATTLE · RULE BROKEN</div>
+  <div class="title">Caught cheating</div>
+  <div class="sub" id="caught-why"></div>
+  <div class="chip" id="caught-what" style="background:rgba(255,77,94,.14);color:var(--red)"></div>
+</div>
 <div id="end" class="card hide">
   <div class="tag">ONLINE BATTLE</div>
   <div class="title" id="end-title"></div>
@@ -401,6 +411,14 @@
     }
     if (m.kind === 'keepout') { show('spec', true); later('spec', 4000, () => show('spec', false)); }
     if (m.kind === 'judging') show('judge', true);
+    if (m.kind === 'caught') {
+      ['end', 'wait', 'bar', 'banner'].forEach((id) => show(id, false));
+      $('caught-why').textContent = 'The server saw: ' + (m.why || 'a rule broken') + '.';
+      $('caught-what').textContent = m.test ? 'Test mode: nothing is lost this time and you stay on the server.'
+                                            : 'You lose your stake. Back to snakepot.com; you are disconnected in a few seconds.';
+      show('caught', true);
+      return;
+    }
     if (m.kind === 'over') {
       ['bar', 'wait', 'count', 'banner', 'warn', 'edge', 'judge', 'trk'].forEach((id) => show(id, false));
       const r = m.result || {}, me = m.side, end = $('end');

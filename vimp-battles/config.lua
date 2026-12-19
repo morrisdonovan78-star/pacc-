@@ -56,6 +56,8 @@ Battles.judgeSeconds = 2           -- wait this long after the first cheat, in c
 -- A game's reported full health outside this range is ignored (then that player's own is used).
 Battles.minFightHealth = 50
 Battles.maxFightHealth = 5000
+-- A fighter caught cheating sees why, gets snakepot.com in their browser, and is put off the server this many seconds later.
+Battles.caughtKickSeconds = 8
 Battles.godModeDamage = 600        -- this much recorded damage taken in one life without dying = extra health / god mode
 Battles.maxHitDamage = 150         -- one hit doing more than the fight gun can = modified damage
 Battles.maxHitsPerSecond = 8       -- more hits than the gun can fire in one second = modified fire rate

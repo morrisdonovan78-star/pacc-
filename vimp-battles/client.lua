@@ -22,6 +22,7 @@ local inFight = false     -- this player is one of a battle's two fighters (from
 local oppId = nil         -- the opponent's server id
 local onFightStart = function() end   -- set below: closes the challenge menu if it is open
 local keepGunFor, keepGunTold = nil, false   -- the fight gun, kept in hand from parking to the end
+local holdFire = false    -- parked or counting down: no shooting or aiming yet
 local ownMaxHealth = nil  -- this player's own full health, put back when the battle ends
 
 -- What this game says when ready: its player's full health (the server gives both fighters the lower one).
@@ -56,6 +57,50 @@ RegisterNetEvent('battles:hello', function(info)
         helloWaiting, readySent = false, true
         TriggerServerEvent('battles:ready', readyInfo())
     end)
+end)
+
+-- ---- no shooting before FIGHT, no police or NPCs during a battle -------------------------------------------
+-- From parking to FIGHT the game will not fire or aim (the server also cancels any hit then, and counts a shot in
+-- the countdown as cheating). For the whole battle: no wanted level, police and every NPC ignore the fighter, and
+-- no new pedestrians are made around them (an NPC must never hurt or kill a fighter). The game's own settings come
+-- back at the end. Every frame during a battle (the per-frame NPC density needs it); twice a second otherwise.
+CreateThread(function()
+    local controls = {}
+    for _, n in ipairs({ 'INPUT_ATTACK', 'INPUT_ATTACK2', 'INPUT_AIM', 'INPUT_VEH_ATTACK', 'INPUT_VEH_ATTACK2',
+                         'INPUT_MELEE_ATTACK_LIGHT', 'INPUT_MELEE_ATTACK_HEAVY', 'INPUT_MELEE_ATTACK_ALTERNATE' }) do
+        controls[#controls + 1] = GetHashKey(n)
+    end
+    local copsOff, maxWanted, lastCops = false, nil, 0
+    while true do
+        if inFight then
+            if holdFire then
+                call('DisablePlayerFiring', PlayerId(), true)
+                for _, k in ipairs(controls) do call('DisableControlAction', 0, k, true) end
+            end
+            if not copsOff then maxWanted = call('GetMaxWantedLevel'); copsOff = true end
+            call('SetPedDensityMultiplierThisFrame', 0.0)
+            call('SetScenarioPedDensityMultiplierThisFrame', 0.0, 0.0)
+            call('SetVehicleDensityMultiplierThisFrame', 0.0)          -- no NPC traffic driving through a fight
+            call('SetRandomVehicleDensityMultiplierThisFrame', 0.0)
+            call('SetParkedVehicleDensityMultiplierThisFrame', 0.0)
+            if GetGameTimer() - lastCops > 250 then
+                lastCops = GetGameTimer()
+                call('ClearPlayerWantedLevel', PlayerId())
+                call('SetMaxWantedLevel', 0)
+                call('SetPoliceIgnorePlayer', PlayerId(), true)
+                call('SetEveryoneIgnorePlayer', PlayerId(), true)
+            end
+            Wait(0)
+        else
+            if copsOff then
+                copsOff = false
+                call('SetPoliceIgnorePlayer', PlayerId(), false)
+                call('SetEveryoneIgnorePlayer', PlayerId(), false)
+                call('SetMaxWantedLevel', (type(maxWanted) == 'number' and maxWanted > 0) and maxWanted or 5)
+            end
+            Wait(500)
+        end
+    end
 end)
 
 -- ---- voice ---------------------------------------------------------------------------------------------------
@@ -226,7 +271,7 @@ end
 
 -- Waiting for the other player: stand frozen on your own spot at the fight's place until the countdown.
 RegisterNetEvent('battles:park', function(p)
-    inFight = true
+    inFight, holdFire = true, true
     CreateThread(function()
         local ped = placeAt(p.spawn)
         -- The fight gun from the start, in hand while waiting too.
@@ -254,7 +299,7 @@ CreateThread(function()
 end)
 
 RegisterNetEvent('battles:round', function(r)
-    fighting, inFight = r, true
+    fighting, inFight, holdFire = r, true, true
     keepGunFor = r.weapon
     if r.opponentId then oppId = tonumber(r.opponentId) end
     -- The server starts the fight (countdown + 2) seconds after sending this, so the freeze ends then too, however
@@ -283,11 +328,22 @@ RegisterNetEvent('battles:round', function(r)
             Wait(math.min(50, left))
         end
         FreezeEntityPosition(PlayerPedId(), false)
+        holdFire = false
         ui({ kind = 'count', n = 0 })
     end)
 end)
 
-RegisterNetEvent('battles:roundover', function(r) ui({ kind = 'roundover', result = r.result, me = r.me, them = r.them, why = r.why }) end)
+-- Caught cheating: the reason on screen, then snakepot.com in the browser (the server puts the player off a few
+-- seconds later). A calibration battle only shows the reason.
+RegisterNetEvent('battles:caught', function(info)
+    ui({ kind = 'caught', why = info.why, test = info.test })
+    local url = type(info.url) == 'string' and info.url or ''
+    if not info.test and url:sub(1, #B.invite.site) == B.invite.site then
+        CreateThread(function() Wait(4000); ui({ kind = 'openurl', url = url }) end)
+    end
+end)
+
+RegisterNetEvent('battles:roundover', function(r) holdFire = true; ui({ kind = 'roundover', result = r.result, me = r.me, them = r.them, why = r.why }) end)
 
 -- While the server judges a rule break, both fighters stand still.
 RegisterNetEvent('battles:freeze', function(on)
@@ -301,7 +357,7 @@ RegisterNetEvent('battles:weaponwarn', function(seconds) ui({ kind = 'weaponwarn
 
 local trackTo = nil
 RegisterNetEvent('battles:over', function(result, side, money)
-    keepGunFor, fighting, inFight, oppId, trackTo = nil, nil, false, nil, nil
+    keepGunFor, fighting, inFight, oppId, trackTo, holdFire = nil, nil, false, nil, nil, false
     pcall(voiceTo, nil)
     local ped = PlayerPedId()
     FreezeEntityPosition(ped, false)
