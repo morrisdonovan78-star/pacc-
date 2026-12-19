@@ -150,5 +150,22 @@ CreateThread(function()
     check('9 a yes from someone now in a fight starts nothing', count('story:go') == goes)
     P[C].name = 'Cara'
 
+    -- 10. a fight that keeps the player's own name (challenge made in the game, or FIGHT from free roam)
+    Wait(1100)
+    files['data/state.json'] = json.encode({ players = { { id = N, name = 'Nia', fighting = true } } })
+    as(N, 'story:who')
+    local nlist = last('story:who', N).data
+    as(C, 'story:who')
+    local inList = false
+    for _, p in ipairs(last('story:who', C).data) do if p.id == N then inList = true end end
+    check('10 a fighter marked by vimp-battles is not on the list', not inList)
+    as(C, 'story:invite', { to = N, mode = 'pair' })
+    check('10 nor can be invited', last('story:state', C).data.state == 'failed')
+    files['data/state.json'] = json.encode({ players = { { id = N, name = 'Nia', fighting = false } } })
+    Wait(1100)
+    as(C, 'story:invite', { to = N, mode = 'pair' })
+    check('10 after the fight they can be invited again', last('story:state', C).data.state == 'asked')
+    files['data/state.json'] = nil
+
     print(('[test] DONE %d passed, %d failed'):format(passed, failed))
 end)

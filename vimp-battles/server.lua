@@ -849,9 +849,10 @@ end
 local function writeState()
     seq = seq + 1
     local players = {}
+    local busy = fighterIds()          -- in a battle (waiting or fighting): the site and vimp-story leave them alone
     for _, s in ipairs(GetPlayers()) do
         local id = tonumber(s)
-        players[#players + 1] = { id = id, name = GetPlayerName(id), ip = ipOf(id), bucket = GetPlayerRoutingBucket(id) }
+        players[#players + 1] = { id = id, name = GetPlayerName(id), ip = ipOf(id), bucket = GetPlayerRoutingBucket(id), fighting = busy[id] ~= nil }
     end
     local live, res = {}, {}
     for _, id in ipairs(order) do

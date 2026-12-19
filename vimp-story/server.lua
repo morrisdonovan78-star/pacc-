@@ -46,9 +46,17 @@ RegisterNetEvent('story:hello', function(key)
     TriggerClientEvent('story:mine', src, storiesOf(players[src].key))
 end)
 
--- In an Online Battle: the battles launcher plays under a fight name, the player's name + _ + 6 hex characters.
--- No story invites to or from a fighter: saying yes closes the game, which would throw the fight.
-local function fighting(id) return (GetPlayerName(id) or ''):match('_%x%x%x%x%x%x$') ~= nil end
+-- In an Online Battle: no story invites to or from a fighter (saying yes closes the game, which would throw the
+-- fight). vimp-battles marks them in its state file (fighters of challenges made in the game or taken from free
+-- roam keep their own names); a fight name (name + _ + 6 hex) from the battles launcher counts too.
+local function fighting(id)
+    if (GetPlayerName(id) or ''):match('_%x%x%x%x%x%x$') then return true end
+    local ok, st = pcall(function() return json.decode(LoadResourceFile('vimp-battles', 'data/state.json') or '') end)
+    if ok and type(st) == 'table' and type(st.players) == 'table' then
+        for _, p in ipairs(st.players) do if tonumber(p.id) == tonumber(id) and p.fighting == true then return true end end
+    end
+    return false
+end
 
 RegisterNetEvent('story:who', function()
     local src = tonumber(source)

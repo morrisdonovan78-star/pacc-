@@ -174,7 +174,7 @@ async function liveBattle(usd, nameA, nameB, kills) {
   const tA = (await api(signed('A', 'ticket', id))).body.ticket;
   const cl = await api({ action: 'claim', ticket: tA, name: 'Alice' }, '198.51.100.1');
   eq(/^Alice_[0-9a-f]{6}$/.test(cl.body.name), true, 'the app gets a secret fight name');
-  eq(cl.body.password, 'test-pass', 'the PC app gets the server password only with a valid link');
+  eq(cl.body.password, 'test-pass', 'the PC app gets the server password with a valid link');
   eq((await api({ action: 'claim', ticket: tA, name: 'Mallory' })).code, 404, 'a fight link works once');
   const tA2 = (await api(signed('A', 'ticket', id))).body.ticket;
   eq((await api({ action: 'claim', ticket: tA2, name: 'Alice' })).body.name, cl.body.name, 'pressing Fight again gives the same name');
@@ -434,6 +434,33 @@ async function liveBattle(usd, nameA, nameB, kills) {
   writeState({ players: [], battles: [], results: [{ id: 'ob-000000000000', outcome: 'win', winner: 'a', flags: [] }] });
   await bridgeTick();
   eq(net.sends.length, s0, 'a result for an unknown battle pays nothing');
+
+  // ── free roam, and FIGHT pressed while already on the server ──
+  fresh();
+  eq((await api({ action: 'play' })).body.password, 'test-pass', 'play: anyone with the app gets the server for free roam');
+  {
+    const c2 = await api(signed('A', 'create', 0, { usd: 0.5, name: 'Alice' }));
+    const id2 = c2.body.battle.id, st2 = c2.body.deposit.lamports;
+    await api(signed('A', 'fund', id2, { depositSig: payTx('A', st2) }));
+    await api({ action: 'poll', id: id2, address: addrOf('A') });
+    await api(signed('B', 'accept', id2, { name: 'Bob' }));
+    await api(signed('B', 'fund', id2, { depositSig: payTx('B', st2) }));
+    writeState({ players: [{ id: 3, name: 'Alice', ip: '198.51.100.1' }, { id: 4, name: 'Zed', ip: '198.51.100.7' }, { id: 9, name: 'Kim', ip: '198.51.100.9', fighting: true }], battles: [], results: [] });
+    await bridgeTick();
+    const h = await api({ action: 'claim', ticket: (await api(signed('A', 'ticket', id2))).body.ticket, name: 'Alice', here: true }, '198.51.100.1');
+    eq(h.body.name, 'Alice', 'FIGHT from free roam: the fight takes the player already on the server, own name kept');
+    eq(h.body.here, true, 'and the app is told not to restart the game');
+    eq((await api({ action: 'claim', ticket: (await api(signed('B', 'ticket', id2))).body.ticket, name: 'Bob', here: true }, '198.51.100.2')).code, 409, 'a game open but not on the server is told to close it');
+    eq((await api({ action: 'claim', ticket: (await api(signed('B', 'ticket', id2))).body.ticket, name: 'Bob', here: true }, '198.51.100.1')).code, 409, 'nobody takes the other side with the same player');
+    eq((await api({ action: 'claim', ticket: (await api(signed('B', 'ticket', id2))).body.ticket, name: 'Kim', here: true }, '198.51.100.9')).code, 409, 'a player already in another fight is not taken');
+    writeState({ players: [{ id: 3, name: 'Alice', ip: '198.51.100.1' }, { id: 5, name: 'Bobby', ip: '198.51.100.2' }], battles: [], results: [] });
+    await bridgeTick();
+    eq((await api({ action: 'claim', ticket: (await api(signed('B', 'ticket', id2))).body.ticket, name: 'Bob', here: true }, '198.51.100.2')).body.name, 'Bobby', 'the one player from that address is taken, whatever their game name');
+    eq((await api({ action: 'list' })).body.battles.find((b) => b.id === id2).status, 'live', 'both linked from free roam = live');
+    await bridgeTick();
+    const sent = readCmd().battles.find((b) => b.id === id2);
+    eq(sent && sent.a.name + '@' + sent.a.ip + ' ' + sent.b.name + '@' + sent.b.ip, 'Alice@198.51.100.1 Bobby@198.51.100.2', 'the game server is told each fighter by name and address');
+  }
 
   console.log((fail ? 'FAILED ' : 'ALL PASS ') + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);

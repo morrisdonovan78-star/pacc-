@@ -317,6 +317,9 @@ module.exports = async function handler(req, res) {
   }
 
   // claim {ticket, name}: from the PC app. Returns the secret fight name the app must use, and the server.
+  // play: free roam on the server for anyone with the Online Battles app (the owner opened the server up, 19 Dec).
+  if (act === 'play') return res.status(200).json({ ok: true, server: SERVER_ADDR, password: SERVER_PASSWORD });
+
   if (act === 'claim') {
     const ticket = String(b.ticket || '');
     if (!/^[0-9a-f]{32}$/.test(ticket)) return res.status(400).json({ error: 'bad ticket' });
@@ -327,6 +330,24 @@ module.exports = async function handler(req, res) {
     const r = await withBattle(t.id, async (bt) => {
       if (!linkable(bt, t.side)) return { err: 'This battle is over.', code: 409 };
       const f = bt[t.side];
+      // here: the fighter's game is already on the server (free roam). The fight takes that player over where they
+      // are: the one player connected from this internet address (by name if there are several), as an in-game
+      // challenge does. The server pins that game install's licence at first sight, as for any fighter.
+      if (b.here === true) {
+        const ip = ipv4(clientIp(req));
+        const fresh = Date.now() - serverState.at < 30 * 1000;
+        const mine = fresh && ip ? serverState.players.filter((p) => p && p.ip === ip && !p.fighting) : [];
+        const want = String(b.name || '').toLowerCase();
+        const p = mine.length === 1 ? mine[0] : mine.find((x) => String(x.name || '').replace(/_[0-9a-f]{6}$/, '').toLowerCase() === want);
+        const other = bt[t.side === 'a' ? 'b' : 'a'];
+        if (!p || !p.name) return { err: 'Your game is open but not on the Online Battles server. Close it, then press Fight again.', code: 409 };
+        if (other && other.fightName === String(p.name)) return { err: 'You cannot fight yourself.', code: 409 };
+        f.fightName = String(p.name); f.ip = ip; f.inPlace = true;
+        note(bt, f.name + ' linked their game, already on the server as ' + f.fightName);
+        if (bt.status === 'ready' && bt.a.fightName && bt.b.fightName) { bt.status = 'live'; bt.liveAt = Date.now(); note(bt, 'sent to the game server'); }
+        await save(bt);
+        return { name: f.fightName, here: true };
+      }
       // A secret suffix nobody else can know before the fighter appears with it. Fixed per fighter per battle,
       // so pressing Fight again after a crash gives the same name.
       if (!f.fightName) {
@@ -342,7 +363,7 @@ module.exports = async function handler(req, res) {
     if (r.busy) return res.status(429).json({ error: 'busy — try again', retry: true });
     if (r.missing) return res.status(404).json({ error: 'not found' });
     if (r.out && r.out.err) return res.status(r.out.code).json({ error: r.out.err });
-    return res.status(200).json({ ok: true, name: r.out.name, server: SERVER_ADDR, password: SERVER_PASSWORD, battle: t.id });
+    return res.status(200).json({ ok: true, name: r.out.name, here: !!r.out.here, server: SERVER_ADDR, password: SERVER_PASSWORD, battle: t.id });
   }
 
   return res.status(400).json({ error: 'unknown action' });
