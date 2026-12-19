@@ -33,9 +33,10 @@
   .dots span { display: inline-block; width: 10px; height: 10px; margin: 18px 5px 0; border-radius: 50%; background: var(--green); animation: blink 1.2s infinite; }
   .dots span:nth-child(2) { animation-delay: .2s; } .dots span:nth-child(3) { animation-delay: .4s; }
 
-  /* Waiting: a small box in the top left corner, out of the way (the players list is top right, push to talk bottom right). */
-  #wait.card { left: 22px; top: 22px; transform: none; min-width: 0; width: 340px; max-width: 340px; text-align: left; padding: 13px 16px 14px;
-               border-radius: 14px; background: rgba(14,16,22,.86); box-shadow: 0 10px 30px rgba(0,0,0,.45); animation: slide .3s ease-out; }
+  /* Waiting: a small box at the top middle, out of the way (players list top right, the FPS panel top left, the voice
+     line bottom right). The score bar uses the same place, but only during a fight, when this box is gone. */
+  #wait.card { left: 50%; top: 16px; transform: translateX(-50%); min-width: 0; width: 340px; max-width: 340px; text-align: left; padding: 13px 16px 14px;
+               border-radius: 14px; background: rgba(14,16,22,.86); box-shadow: 0 10px 30px rgba(0,0,0,.45); animation: dropx .3s ease-out; }
   #wait .top { display: flex; justify-content: space-between; align-items: center; }
   #wait .tag { font-size: 10.5px; letter-spacing: 2px; }
   #wait .dots span { width: 6px; height: 6px; margin: 0 0 0 4px; }
