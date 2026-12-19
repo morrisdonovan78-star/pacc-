@@ -37,8 +37,9 @@ Battles.voidOnOutsideHit = true
 Battles.revealSeconds = 30
 Battles.shotRevealSeconds = 4
 
-Battles.roundsToWin = 2            -- best of 3
-Battles.maxRounds = 5              -- rounds played (wins + rounds nobody won) before it is called a draw
+-- How many kills win is picked per battle on snakepot: first to 1 (the default) or first to 2.
+Battles.betweenMinSeconds = 4      -- after a kill: at least this long before the next round
+Battles.respawnWaitSeconds = 20    -- and at most this long waiting for both games to say their player is back
 Battles.roundSeconds = 180         -- a round nobody wins in 3 minutes counts for nobody
 Battles.countdownSeconds = 3
 Battles.outsideGraceSeconds = 5    -- outside the circle this long = loses the fight

@@ -59,6 +59,11 @@ $breaks = @(
   @{ name = 'higher health wins'; edits = @(, @('math.min(bt.a.maxHealth, bt.b.maxHealth)', 'math.max(bt.a.maxHealth, bt.b.maxHealth)')) },
   @{ name = 'silly health accepted'; edits = @(, @('if h and h >= B.minFightHealth and h <= B.maxFightHealth then', 'if h then')) },
   @{ name = 'snakepot name not cleaned'; edits = @(, @('local n = tostring(v or ''''):gsub(''[%c<>]'', ''''):sub(1, 24)', 'local n = tostring(v or ''''):sub(1, 24)')) },
+  @{ name = 'first-to ignored (always 2)'; edits = @(, @('toWin = tonumber(b.toWin) == 2 and 2 or 1,', 'toWin = 2,')) },
+  @{ name = 'next round does not wait for respawn'; edits = @(, @('since >= B.betweenMinSeconds * 1000 and bt.a.respawned and bt.b.respawned', 'since >= B.betweenMinSeconds * 1000')) },
+  @{ name = 'respawn wait never gives up'; edits = @(, @(') or since >= B.respawnWaitSeconds * 1000 then', ') then')) },
+  @{ name = 'early hit not cancelled'; edits = @(, @('if not (live(bt) or judging(bt)) then if not crossing then CancelEvent() end return end', 'if not (live(bt) or judging(bt)) then return end')) },
+  @{ name = 'cheater not put off'; edits = @(, @('then DropPlayer(id, ''Online Battles: caught', 'then (function() end)(id, ''Online Battles: caught')) },
   @{ name = 'round result not shown'; edits = @(, @("TriggerClientEvent('battles:roundover', bt[side].id,", "(function() end)(bt[side].id,")) }
 )
 if ($Only.Count) { $breaks = @($breaks | Where-Object { $Only -contains $_.name }) }

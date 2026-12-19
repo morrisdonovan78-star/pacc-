@@ -158,7 +158,7 @@
 </div>
 
 <div id="wait" class="card hide">
-  <div class="top"><span class="tag">ONLINE BATTLE · BEST OF 3</span><span class="dots"><span></span><span></span><span></span></span></div>
+  <div class="top"><span class="tag" id="wait-tag">ONLINE BATTLE · FIRST TO 1 KILL</span><span class="dots"><span></span><span></span><span></span></span></div>
   <div class="title" id="wait-title">Waiting for an opponent</div>
   <div class="sub" id="wait-sub"></div>
   <div class="chip" id="wait-pot"></div>
@@ -182,7 +182,7 @@
     <div class="sec"><div class="lbl">PICK A PLAYER</div><div id="who"><div class="note">Loading who is online…</div></div></div>
     <div class="sec"><div class="lbl">STAKE EACH</div><div class="amts" id="amts"></div>
       <button class="go" id="send" disabled>Pick a player</button>
-      <div class="note">Same gun, same health, best of 3. Winner takes the pot minus 10%. Your stake is sent from your snakepot.com wallet, in your browser, once they accept. Nothing is charged before that.</div></div>
+      <div class="note">Same gun, same health, first to 1 kill. Winner takes the pot minus 10%. Your stake is sent from your snakepot.com wallet, in your browser, once they accept. Nothing is charged before that.</div></div>
   </div>
 </div>
 <div id="inv" class="hide">
@@ -235,7 +235,10 @@
     if (Number(m.usd) > 0) money.usd = Number(m.usd);
     if (m.fee !== undefined && Number(m.fee) >= 0 && Number(m.fee) < 1) money.fee = Number(m.fee);
   }
+  let toWin = 1;
+  const killsText = () => 'FIRST TO ' + toWin + (toWin === 1 ? ' KILL' : ' KILLS');
   function waiting(opponent) {
+    $('wait-tag').textContent = 'ONLINE BATTLE · ' + killsText();
     ['end', 'banner', 'bar'].forEach((id) => show(id, false));
     $('wait-title').textContent = opponent ? 'Waiting for ' + opponent : 'Waiting for an opponent';
     $('wait-sub').textContent = opponent ? 'They accepted. The countdown starts the moment they get in.'
@@ -364,13 +367,14 @@
       return;
     }
     setMoney(m.money);
+    if (m.toWin) toWin = m.toWin;
     if (m.kind === 'hello' || m.kind === 'waiting') waiting(m.opponent);
     if (m.kind === 'round') {
       ['wait', 'end', 'judge'].forEach((id) => show(id, false));
       $('me-score').textContent = m.me; $('them-score').textContent = m.them;
       $('them-name').textContent = m.opponent || '—';
       if (m.myName) $('me-name').textContent = m.myName;
-      $('round').textContent = 'ROUND ' + m.round;
+      $('round').textContent = toWin === 1 ? killsText() : 'ROUND ' + m.round + ' · ' + killsText();
       $('pot').textContent = money.stake ? sol(2 * money.stake) + ' SOL POT' : '';
       show('bar', true);
     }

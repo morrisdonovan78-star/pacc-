@@ -23,6 +23,7 @@ local oppId = nil         -- the opponent's server id
 local onFightStart = function() end   -- set below: closes the challenge menu if it is open
 local keepGunFor, keepGunTold = nil, false   -- the fight gun, kept in hand from parking to the end
 local holdFire = false    -- parked or counting down: no shooting or aiming yet
+local spotNow, healthNow = nil, nil   -- where this fighter was put, and the round's health (for a character switch)
 local ownMaxHealth = nil  -- this player's own full health, put back when the battle ends
 
 -- What this game says when ready: its player's full health (the server gives both fighters the lower one).
@@ -39,7 +40,7 @@ local helloWaiting, readySent = false, false
 RegisterNetEvent('battles:hello', function(info)
     inFight = true
     onFightStart()
-    ui({ kind = 'hello', opponent = info.opponent, myName = info.myName, money = info.money })
+    ui({ kind = 'hello', opponent = info.opponent, myName = info.myName, money = info.money, toWin = info.toWin })
     if readySent then TriggerServerEvent('battles:ready', readyInfo()) return end
     if helloWaiting then return end
     helloWaiting = true
@@ -70,6 +71,13 @@ CreateThread(function()
                          'INPUT_MELEE_ATTACK_LIGHT', 'INPUT_MELEE_ATTACK_HEAVY', 'INPUT_MELEE_ATTACK_ALTERNATE' }) do
         controls[#controls + 1] = GetHashKey(n)
     end
+    -- Switching character (Jason / Lucia) mid-battle would swap the body: its keys are held for the whole battle.
+    local switchKeys = {}
+    for _, n in ipairs({ 'INPUT_CHARACTER_WHEEL', 'INPUT_SELECT_CHARACTER_MICHAEL', 'INPUT_SELECT_CHARACTER_FRANKLIN',
+                         'INPUT_SELECT_CHARACTER_TREVOR', 'INPUT_SELECT_CHARACTER_MULTIPLAYER' }) do
+        switchKeys[#switchKeys + 1] = GetHashKey(n)
+    end
+    local lastPed, restoring = nil, false
     local copsOff, maxWanted, lastCops = false, nil, 0
     while true do
         if inFight then
@@ -78,6 +86,29 @@ CreateThread(function()
                 for _, k in ipairs(controls) do call('DisableControlAction', 0, k, true) end
             end
             if not copsOff then maxWanted = call('GetMaxWantedLevel'); copsOff = true end
+            for _, k in ipairs(switchKeys) do call('DisableControlAction', 0, k, true) end
+            -- If the character changed anyway: once the switch is over, the new body goes back onto the fighter's
+            -- spot with the fight gun and the round's health (frozen if it is not FIGHT yet).
+            local ped = PlayerPedId()
+            if lastPed and ped ~= lastPed and not restoring then
+                restoring = true
+                CreateThread(function()
+                    local give = GetGameTimer() + 20000
+                    while GetGameTimer() < give and (call('IsPlayerSwitchInProgress') or not worldUp()) do Wait(100) end
+                    local p = PlayerPedId()
+                    print('battles: the character changed during the battle: put back on the spot with the fight setup')
+                    if spotNow and inFight then
+                        SetEntityCoords(p, spotNow.x, spotNow.y, spotNow.z)
+                        if spotNow.heading then SetEntityHeading(p, spotNow.heading + 0.0) end
+                        FreezeEntityPosition(p, holdFire)
+                    end
+                    if keepGunFor then pcall(GiveWeaponToPed, p, keepGunFor, 250) end
+                    if healthNow then call('SetEntityMaxHealth', p, healthNow); call('SetPedMaxHealth', p, healthNow); call('SetEntityHealth', p, healthNow) end
+                    lastPed, restoring = PlayerPedId(), false
+                end)
+            elseif not restoring then
+                lastPed = ped
+            end
             call('SetPedDensityMultiplierThisFrame', 0.0)
             call('SetScenarioPedDensityMultiplierThisFrame', 0.0, 0.0)
             call('SetVehicleDensityMultiplierThisFrame', 0.0)          -- no NPC traffic driving through a fight
@@ -92,6 +123,7 @@ CreateThread(function()
             end
             Wait(0)
         else
+            lastPed, spotNow, healthNow = nil, nil, nil
             if copsOff then
                 copsOff = false
                 call('SetPoliceIgnorePlayer', PlayerId(), false)
@@ -263,6 +295,7 @@ local function placeAt(sp)
         how = 'dropped onto what is below'
     end
     local c = GetEntityCoords(ped)
+    spotNow = { x = c.x, y = c.y, z = c.z, heading = sp.heading }
     plog('%s at %.1f %.1f %.1f (asked %.1f %.1f %.1f, moved %.1f m, collision %s in %d ms, floor %s)',
         how, c.x, c.y, c.z, x, y, z, math.sqrt((c.x - x) ^ 2 + (c.y - y) ^ 2), loaded and 'loaded' or 'NOT loaded',
         ms, gz and ('%.2f'):format(gz) or 'none')
@@ -280,7 +313,7 @@ RegisterNetEvent('battles:park', function(p)
             local ok, why = pcall(GiveWeaponToPed, ped, p.weapon, p.ammo or 250)
             if not ok then print(('battles: the fight weapon was not given while waiting: %s'):format(tostring(why))) end
         end
-        ui({ kind = 'waiting', opponent = p.opponent, myName = p.myName, money = p.money })
+        ui({ kind = 'waiting', opponent = p.opponent, myName = p.myName, money = p.money, toWin = p.toWin })
     end)
 end)
 
@@ -315,14 +348,26 @@ RegisterNetEvent('battles:round', function(r)
         local max = r.health or call('GetEntityMaxHealth', ped) or call('GetPedMaxHealth', ped)
         if r.health then call('SetEntityMaxHealth', ped, r.health); call('SetPedMaxHealth', ped, r.health) end
         if max and max > 0 then call('SetEntityHealth', ped, max) end
+        healthNow = max
         call('SetPlayerHealthRechargeMultiplier', PlayerId(), 0.0)
         local ok, why = GiveWeaponToPed(ped, r.weapon, r.ammo)
         if not ok then print(('battles: the fight weapon was not given: %s'):format(tostring(why))) end
-        ui({ kind = 'round', round = r.round, me = r.me, them = r.them, opponent = r.opponent, myName = r.myName, money = r.money })
+        ui({ kind = 'round', round = r.round, me = r.me, them = r.them, opponent = r.opponent, myName = r.myName, money = r.money, toWin = r.toWin })
         local shown = nil
+        local spot = GetEntityCoords(PlayerPedId())
+        local lastCheck = 0
         while true do
             local left = fightAt - GetGameTimer()
             if left <= 0 then break end
+            -- Something moved the player off their spot (a late respawn): back onto it, still frozen.
+            if GetGameTimer() - lastCheck > 250 then
+                lastCheck = GetGameTimer()
+                local p, me = GetEntityCoords(PlayerPedId()), PlayerPedId()
+                if not IsEntityDead(me) and ((p.x - spot.x) ^ 2 + (p.y - spot.y) ^ 2) > 25.0 then
+                    print(('battles: place moved off the spot by %.0f m before FIGHT: put back'):format(math.sqrt((p.x - spot.x) ^ 2 + (p.y - spot.y) ^ 2)))
+                    SetEntityCoords(me, spot.x, spot.y, spot.z); FreezeEntityPosition(me, true)
+                end
+            end
             local n = math.ceil(left / 1000)
             if n <= r.countdown and n ~= shown then shown = n; ui({ kind = 'count', n = n }) end
             Wait(math.min(50, left))
@@ -343,7 +388,25 @@ RegisterNetEvent('battles:caught', function(info)
     end
 end)
 
-RegisterNetEvent('battles:roundover', function(r) holdFire = true; ui({ kind = 'roundover', result = r.result, me = r.me, them = r.them, why = r.why }) end)
+RegisterNetEvent('battles:roundover', function(r)
+    holdFire = true
+    ui({ kind = 'roundover', result = r.result, me = r.me, them = r.them, why = r.why })
+    -- The next round starts once both games say their player is alive and in the world again (the one killed
+    -- respawns first); the server waits at most a few seconds more for a game that never says it.
+    CreateThread(function()
+        local since, give = nil, GetGameTimer() + 30000
+        while GetGameTimer() < give do
+            if inFight and not IsEntityDead(PlayerPedId()) and worldUp() then
+                since = since or GetGameTimer()
+                if GetGameTimer() - since > 1500 then break end
+            else
+                since = nil
+            end
+            Wait(200)
+        end
+        if inFight then TriggerServerEvent('battles:respawned') end
+    end)
+end)
 
 -- While the server judges a rule break, both fighters stand still.
 RegisterNetEvent('battles:freeze', function(on)

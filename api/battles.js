@@ -120,7 +120,7 @@ const note = (bt, text) => { bt.log = (bt.log || []).concat([{ t: Date.now(), te
 function view(bt, me) {
   const side = me && bt.a.addr === me ? 'a' : me && bt.b && bt.b.addr === me ? 'b' : null;
   return {
-    id: bt.id, status: bt.status, usd: bt.usd, stake: bt.stake, created: bt.created,
+    id: bt.id, status: bt.status, usd: bt.usd, stake: bt.stake, created: bt.created, toWin: bt.toWin === 2 ? 2 : 1,
     host: { name: bt.a.name, funded: !!bt.a.funded, linked: !!bt.a.fightName, here: !!bt.a.here },
     rival: bt.b ? { name: bt.b.name, funded: !!bt.b.funded, linked: !!bt.b.fightName, here: !!bt.b.here } : null,
     you: side, phase: bt.phase || null, round: bt.round || 0, score: bt.score || [0, 0],
@@ -202,9 +202,11 @@ module.exports = async function handler(req, res) {
       if (['funding', 'open', 'accepting', 'ready', 'live'].includes(o.status)) return res.status(409).json({ error: 'You already have a battle going.', id: o.id });
     }
     const id = 'ob-' + crypto.randomBytes(6).toString('hex');
-    const bt = { id, usd, stake: Math.floor((usd / price) * 1e9), price, created: Date.now(), status: 'funding',
+    // First to 1 kill (the default) or first to 2: anything else is first to 1.
+    const toWin = Number(b.kills) === 2 ? 2 : 1;
+    const bt = { id, usd, stake: Math.floor((usd / price) * 1e9), price, created: Date.now(), status: 'funding', toWin,
                  a: { addr: me, name: cleanName(b.name) }, b: null, log: [] };
-    note(bt, 'created by ' + bt.a.name + ' for $' + usd);
+    note(bt, 'created by ' + bt.a.name + ' for $' + usd + ', first to ' + toWin);
     await save(bt); await kvZadd('ob:idx', Date.now(), id);
     return res.status(200).json({ ok: true, battle: view(bt, me), deposit: { lamports: bt.stake, memo: 'ob:' + id, to: require('./settle').escrowAddress() } });
   }
@@ -415,7 +417,7 @@ async function bridgeTick() {
     // No cheat flags here: there is nobody to award a win to until the battle is live.
     const waitIn = (bt) => {
       if (!bt.a.fightName) return;
-      cmd.battles.push({ id: bt.id, a: { name: bt.a.fightName, ip: bt.a.ip || '', shown: bt.a.name || '' }, b: { name: '', ip: '' }, stake: bt.stake, usd: bt.usd });
+      cmd.battles.push({ id: bt.id, a: { name: bt.a.fightName, ip: bt.a.ip || '', shown: bt.a.name || '' }, b: { name: '', ip: '' }, stake: bt.stake, usd: bt.usd, toWin: bt.toWin === 2 ? 2 : 1 });
       const v = integrity.get(bt.a.fightName);
       cmd.filesOk[bt.id] = v && v.ok ? { a: true } : {};
     };
@@ -460,7 +462,7 @@ async function bridgeTick() {
         cmd.cancel.push(id);
         continue;
       }
-      cmd.battles.push({ id, a: { name: bt0.a.fightName, ip: bt0.a.ip || '', shown: bt0.a.name || '' }, b: { name: bt0.b.fightName, ip: bt0.b.ip || '', shown: bt0.b.name || '' }, stake: bt0.stake, usd: bt0.usd });
+      cmd.battles.push({ id, a: { name: bt0.a.fightName, ip: bt0.a.ip || '', shown: bt0.a.name || '' }, b: { name: bt0.b.fightName, ip: bt0.b.ip || '', shown: bt0.b.name || '' }, stake: bt0.stake, usd: bt0.usd, toWin: bt0.toWin === 2 ? 2 : 1 });
       const files = {};
       for (const s of ['a', 'b']) {
         const v = integrity.get(bt0[s].fightName);

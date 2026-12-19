@@ -13,6 +13,7 @@ Battles.roundSeconds = 30
 Battles.debug = false
 Battles.otherGunGraceSeconds = 1
 Battles.caughtKickSeconds = 1
+Battles.respawnWaitSeconds = 9
 Battles.invite.answerSeconds = 2
 Battles.invite.cooldownSeconds = 1
 Battles.calibrate = false   -- the tests check real verdicts; test 22 makes one battle a calibration one
@@ -61,6 +62,9 @@ TriggerClientEvent = function(ev, id, data, ...)
     if ev == 'battles:hello' and not p.neverReady then
         if p.dropHello then p.dropHello = false; return end      -- this one arrived before the script loaded
         SetTimeout(100, function() source = id; H['battles:ready']({ maxHealth = p.maxHealth }) end)
+    elseif ev == 'battles:roundover' and not p.noRespawn then
+        -- The fake game is alive again a moment later (slowRespawn: that much later) and says so.
+        SetTimeout(p.slowRespawn or 300, function() if P[tonumber(id)] then source = id; H['battles:respawned']() end end)
     elseif ev == 'battles:round' and not p.refuseTeleport then
         local sp = data.spawn
         if p.slowTeleport then SetTimeout(1200, function() p.pos = { x = sp.x, y = sp.y, z = sp.z } end)
@@ -87,7 +91,7 @@ local function score(id) Wait(1600) for _, b in ipairs(stateNow().battles or {})
 local function zero(sc) return sc and sc[1] == 0 and sc[2] == 0 end
 
 local battles = {}
-local function battle(id, a, b) battles[#battles + 1] = { id = id, a = { name = a, ip = '10.0.0.' .. #battles * 2 + 1 }, b = { name = b, ip = '10.0.0.' .. #battles * 2 + 2 }, stake = 2500000, usd = 0.25 } return battles[#battles] end
+local function battle(id, a, b) battles[#battles + 1] = { id = id, a = { name = a, ip = '10.0.0.' .. #battles * 2 + 1 }, b = { name = b, ip = '10.0.0.' .. #battles * 2 + 2 }, stake = 2500000, usd = 0.25, toWin = 2 } return battles[#battles] end   -- first to 2 unless a test says otherwise
 -- Like the real battles service, every write carries ALL current flags (it rebuilds them every 2 s), so one
 -- scenario's write never wipes another scenario's flag before the server has read it.
 local allFlags = {}
@@ -555,6 +559,35 @@ CreateThread(function()
                 for _, e in ipairs(sent) do if e.ev == 'DROP' and e.id == a and tostring(e.why):find('cheating') then return true end end
             end, 4000))
             check('34 the other player stays', P[b] ~= nil)
+        end,
+        -- 35. First to 1 kill (the default when the site says nothing): one real kill wins the whole battle.
+        function()
+            local bt = battle('t-one', 'A37', 'B37'); bt.toWin = nil; join('A37', bt.a.ip); join('B37', bt.b.ip); pushCommands()
+            fighting('t-one')
+            local r = events('battles:round', idOf('A37'))[1]
+            check('35 the screens are told it is first to 1', r and r.data.toWin == 1, r and r.data.toWin)
+            hit('A37', 'B37', 60); hit('A37', 'B37', 60); Wait(200); die('B37')
+            expect('t-one', 'win', 'A37', '35 one kill wins a first-to-1 battle')
+        end,
+        -- 36. Between rounds the next one waits for the killed player to respawn, and for at most respawnWaitSeconds.
+        function()
+            local bt = battle('t-resp', 'A38', 'B38'); local a = join('A38', bt.a.ip); local b = join('B38', bt.b.ip); pushCommands()
+            fighting('t-resp')
+            P[b].slowRespawn = 7000
+            hit('A38', 'B38', 60); hit('A38', 'B38', 60); Wait(200); die('B38')
+            local t0 = GetGameTimer()
+            waitFor(function() return #events('battles:round', a) >= 2 end, 15000)
+            local waited = GetGameTimer() - t0
+            check('36 round 2 waits for the killed player to be back', waited >= 6500, waited)
+            local r1, r2 = events('battles:round', b)[1], events('battles:round', b)[2]
+            check('36 and both get new spots', r2 and flat(r1.data.spawn, r2.data.spawn) > 0.5)
+            fighting('t-resp')
+            P[b].slowRespawn = nil; P[b].noRespawn = true
+            hit('B38', 'A38', 60); hit('B38', 'A38', 60); Wait(200); die('A38')
+            local t1 = GetGameTimer()
+            waitFor(function() return #events('battles:round', a) >= 3 end, 15000)
+            local waited2 = GetGameTimer() - t1
+            check('36 a game that never says it is back does not stall the battle', #events('battles:round', a) >= 3 and waited2 < 11000, waited2)
         end,
         -- 17. An impostor connecting with a fighter's name from another address is refused.
         function()

@@ -225,7 +225,7 @@ local function startRound(bt)
         TriggerClientEvent('battles:round', f.id, {
             id = bt.id, round = bt.round, spawn = spawns[i], center = bt.arena.center, radius = bt.arena.radius,
             weapon = B.weapon, ammo = B.ammo, countdown = B.countdownSeconds, money = money(bt),
-            me = bt.score[side], them = bt.score[other(side)], opponent = shown(bt[other(side)]), myName = shown(bt[side]),
+            me = bt.score[side], them = bt.score[other(side)], opponent = shown(bt[other(side)]), myName = shown(bt[side]), toWin = bt.toWin,
             opponentId = bt[other(side)].id, health = health,
         })
     end
@@ -248,10 +248,14 @@ local function endRound(bt, winner, why)
                 me = bt.score[side], them = bt.score[other(side)], why = why })
         end
     end
-    if winner and bt.score[winner] >= B.roundsToWin then return finish(bt, 'win', winner, 'won ' .. bt.score[winner] .. '-' .. bt.score[other(winner)]) end
-    if bt.round >= B.maxRounds then return finish(bt, 'refund', nil, 'no winner after ' .. bt.round .. ' rounds') end
+    if winner and bt.score[winner] >= bt.toWin then return finish(bt, 'win', winner, 'won ' .. bt.score[winner] .. '-' .. bt.score[other(winner)]) end
+    -- Rounds nobody won (a fall, time out) count too: first to 1 is called off after 3 rounds, first to 2 after 5.
+    if bt.round >= bt.toWin * 2 + 1 then return finish(bt, 'refund', nil, 'no winner after ' .. bt.round .. ' rounds') end
+    -- The next round waits until both games say their player is alive and in the world again (the one killed
+    -- respawns first), at least betweenMinSeconds and at most respawnWaitSeconds; then both get a new pair of spots.
     bt.phase = 'between'
-    SetTimeout(4000, function() if bt.phase == 'between' and not bt.waitReady then startRound(bt) end end)
+    bt.betweenAt = now()
+    bt.a.respawned, bt.b.respawned = false, false
 end
 
 
@@ -402,6 +406,13 @@ RegisterNetEvent('battles:ready', function(info)
     if h and h >= B.minFightHealth and h <= B.maxFightHealth then f.maxHealth = math.floor(h) end
 end)
 
+-- Between rounds: this game's player is alive and in the world again.
+RegisterNetEvent('battles:respawned', function()
+    local id = tonumber(source)
+    local bt = id and fighterIds()[id]
+    if bt and bt.phase == 'between' then bt[sideOf(bt, id)].respawned = true end
+end)
+
 -- A fighter's own game says it fired (a miss reaches the server as nothing else). It only ever shows the
 -- shooter to their opponent's tracker, so a game that lies about it gains nothing.
 RegisterNetEvent('battles:shot', function()
@@ -500,7 +511,7 @@ local function keepOut(bt, fighters, t)
 end
 
 local function hello(bt, side)
-    return { id = bt.id, opponent = shown(bt[other(side)]), myName = shown(bt[side]), money = money(bt) }
+    return { id = bt.id, opponent = shown(bt[other(side)]), myName = shown(bt[side]), money = money(bt), toWin = bt.toWin }
 end
 
 local function tick(bt, fighters)
@@ -567,7 +578,7 @@ local function tick(bt, fighters)
             if f.id and f.ready and not f.parked then
                 f.parked = true
                 bt.parkSpawns = bt.parkSpawns or spawnPair(bt.arena)
-                TriggerClientEvent('battles:park', f.id, { spawn = bt.parkSpawns[i], opponent = bt[other(side)].name ~= '' and shown(bt[other(side)]) or nil, myName = shown(f), money = money(bt),
+                TriggerClientEvent('battles:park', f.id, { spawn = bt.parkSpawns[i], opponent = bt[other(side)].name ~= '' and shown(bt[other(side)]) or nil, myName = shown(f), money = money(bt), toWin = bt.toWin,
                     weapon = B.weapon, ammo = B.ammo })
             end
         end
@@ -601,7 +612,14 @@ local function tick(bt, fighters)
     end
     if bt.phase == 'between' then
         -- After a reconnect the next round waits until the returning game is in the world again.
-        if bt.waitReady and bt.a.ready and bt.b.ready then bt.waitReady = nil; startRound(bt) end
+        if bt.waitReady then
+            if bt.a.ready and bt.b.ready then bt.waitReady = nil; startRound(bt) end
+            return
+        end
+        local since = t - (bt.betweenAt or t)
+        if (since >= B.betweenMinSeconds * 1000 and bt.a.respawned and bt.b.respawned) or since >= B.respawnWaitSeconds * 1000 then
+            startRound(bt)
+        end
         return
     end
     if not live(bt) then return end
@@ -781,6 +799,7 @@ local function readCommands()
         local ok2 = id ~= '' and type(b.a) == 'table' and type(b.b) == 'table' and b.a.name and b.b.name and b.a.ip and b.b.ip
         if ok2 and not battles[id] and not results[id] and not acked[id] then
             battles[id] = { id = id, phase = 'waiting', started = now(), round = 0, arena = pickArena(), calibrate = B.calibrate == true,
+                toWin = tonumber(b.toWin) == 2 and 2 or 1,   -- first to 1 kill (the default) or first to 2, picked on snakepot
                 stake = math.floor(tonumber(b.stake) or 0), usd = tonumber(b.usd) or 0,
                 a = { name = tostring(b.a.name), ip = tostring(b.a.ip or ''):lower(), shown = shownName(b.a.shown, tostring(b.a.name)) },
                 b = { name = tostring(b.b.name), ip = tostring(b.b.ip or ''):lower(), shown = shownName(b.b.shown, tostring(b.b.name)) },

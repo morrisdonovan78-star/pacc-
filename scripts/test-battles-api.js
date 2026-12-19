@@ -124,8 +124,8 @@ const log = (line) => fs.appendFileSync(path.join(LOGS, 'server.log'), '[12:00:0
 const sentTo = (addr) => net.sends.flat().filter((t) => t.to === addr).reduce((n, t) => n + t.lamports, 0);
 
 // One full battle up to "live": A hosts, B joins, both stake and link. Returns { id, stake, nameA, nameB }.
-async function liveBattle(usd, nameA, nameB) {
-  const c = await api(signed('A', 'create', 0, { usd, name: nameA }));
+async function liveBattle(usd, nameA, nameB, kills) {
+  const c = await api(signed('A', 'create', 0, { usd, name: nameA, kills }));
   const id = c.body.battle.id, stake = c.body.deposit.lamports;
   await api(signed('A', 'fund', id, { depositSig: payTx('A', stake) }));
   await api({ action: 'poll', id, address: addrOf('A') });
@@ -235,6 +235,8 @@ async function liveBattle(usd, nameA, nameB) {
   KP.B = nacl.sign.keyPair();
   // ── both cheated: the whole pot to the fee wallet ──
   const b = await liveBattle(1, 'Alice', 'Dan');
+  writeState({ players: [], battles: [], results: [] }); await bridgeTick();
+  eq((readCmd().battles.find((x) => x.id === b.id) || {}).toWin, 1, 'first to 1 kill when the host picks nothing');
   const fwBefore = sentTo(FEE_WALLET);
   writeState({ players: [], battles: [], results: [{ id: b.id, outcome: 'forfeit', reason: 'both', flags: [] }] });
   await bridgeTick();
@@ -242,7 +244,10 @@ async function liveBattle(usd, nameA, nameB) {
   eq(sentTo(addrOf('A')) > 0 && net.sends[net.sends.length - 1].length === 1, true, 'and nothing to either player in that transaction');
 
   // ── a draw / no-show from the server: both refunded in full ──
-  const d = await liveBattle(1, 'Alice', 'Dan');
+  const d = await liveBattle(1, 'Alice', 'Dan', 2);
+  writeState({ players: [], battles: [], results: [] }); await bridgeTick();
+  eq((readCmd().battles.find((x) => x.id === d.id) || {}).toWin, 2, 'first to 2 kills when the host picks it');
+  eq((await api({ action: 'list' })).body.battles.find((x) => x.id === d.id).toWin, 2, 'and the site shows it');
   const aBefore = sentTo(addrOf('A')), bBefore = sentTo(addrOf('B'));
   writeState({ players: [], battles: [], results: [{ id: d.id, outcome: 'refund', reason: 'both players were not on the server in time', flags: [] }] });
   await bridgeTick();
