@@ -46,12 +46,16 @@ RegisterNetEvent('story:hello', function(key)
     TriggerClientEvent('story:mine', src, storiesOf(players[src].key))
 end)
 
+-- In an Online Battle: the battles launcher plays under a fight name, the player's name + _ + 6 hex characters.
+-- No story invites to or from a fighter: saying yes closes the game, which would throw the fight.
+local function fighting(id) return (GetPlayerName(id) or ''):match('_%x%x%x%x%x%x$') ~= nil end
+
 RegisterNetEvent('story:who', function()
     local src = tonumber(source)
     local me = players[src]
     local list = {}
     for sid, p in pairs(players) do
-        if sid ~= src and GetPlayerName(sid) then
+        if sid ~= src and GetPlayerName(sid) and not fighting(sid) then
             local together = me and readJson('pairs.json')[pairOf(me.key, p.key)] ~= nil
             list[#list + 1] = { id = sid, name = p.name, together = together == true }
         end
@@ -68,6 +72,8 @@ RegisterNetEvent('story:invite', function(d)
     local function say(state, extra) local m = extra or {}; m.state = state; TriggerClientEvent('story:state', src, m) end
     if not players[src] then return say('failed', { why = 'Your game has not said hello yet: try again in a moment.' }) end
     if not to or to == src or not players[to] or not GetPlayerName(to) then return say('failed', { why = 'That player is not on the server.' }) end
+    if fighting(src) then return say('failed', { why = 'Not during an Online Battle: invite after your fight.' }) end
+    if fighting(to) then return say('failed', { why = players[to].name .. ' is in an Online Battle right now.' }) end
     if os.time() - (lastInvite[src] or 0) < S.inviteCooldown then return say('failed', { why = 'Wait a few seconds before inviting again.' }) end
     if pending[to] and pending[to].untilAt > os.time() then return say('failed', { why = players[to].name .. ' is answering another invite.' }) end
     lastInvite[src] = os.time()
@@ -106,7 +112,7 @@ RegisterNetEvent('story:answer', function(d)
     if not inv or type(d) ~= 'table' or d.id ~= inv.id then return end
     pending[src] = nil
     local from = inv.from
-    if os.time() >= inv.untilAt or not players[from] or not GetPlayerName(from) or not players[src] then
+    if os.time() >= inv.untilAt or not players[from] or not GetPlayerName(from) or not players[src] or fighting(src) or fighting(from) then
         TriggerClientEvent('story:state', src, { state = 'failed', why = 'That invite has run out.' })
         return
     end

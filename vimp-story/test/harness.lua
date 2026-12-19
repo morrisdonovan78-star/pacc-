@@ -129,5 +129,26 @@ CreateThread(function()
     as(B, 'story:answer', { id = last('story:invited', B).data.id, yes = true })
     check('8 keys past their time are removed', grants()[k('9')] == nil)
 
+    -- 9. Online Battles: nobody in a fight is invited, invites, or starts a story
+    Wait(1100)
+    local F = join('morri_1a2b3c', k('f')); local N = join('Nia', k('e'))
+    as(N, 'story:who')
+    local seen = false
+    for _, p in ipairs(last('story:who', N).data) do if p.id == F then seen = true end end
+    check('9 a fighter is not on the invite list', not seen)
+    goes = count('story:go')
+    as(N, 'story:invite', { to = F, mode = 'pair' })
+    check('9 a fighter cannot be invited', last('story:invited', F) == nil and last('story:state', N).data.state == 'failed')
+    Wait(1100)
+    as(F, 'story:invite', { to = N, mode = 'pair' })
+    check('9 a fighter cannot invite', last('story:invited', N) == nil and last('story:state', F).data.state == 'failed')
+    Wait(1100)
+    as(N, 'story:invite', { to = C, mode = 'pair' })
+    local before9 = last('story:invited', C).data.id
+    P[C].name = 'Cara_00ff11'          -- Cara's fight started before she answered
+    as(C, 'story:answer', { id = before9, yes = true })
+    check('9 a yes from someone now in a fight starts nothing', count('story:go') == goes)
+    P[C].name = 'Cara'
+
     print(('[test] DONE %d passed, %d failed'):format(passed, failed))
 end)
