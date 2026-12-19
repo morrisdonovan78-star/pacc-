@@ -75,26 +75,111 @@ RegisterNetEvent('battles:voice', function(id)
 end)
 
 -- ---- placing -------------------------------------------------------------------------------------------------
--- The ground under a fight spot point: the server knows only the spot's height, so the game finds the real ground
--- there (within 10 m of it, so a roof or a tunnel is never picked).
-local function groundAt(x, y, z)
-    for _ = 1, 15 do
-        RequestCollisionAtCoord(x, y, z)
-        local ok, gz = GetGroundZFor_3dCoord(x, y, z + 5.0)
-        if ok and gz and gz ~= 0.0 and math.abs(gz - z) < 10.0 then return gz + 1.0 end
-        Wait(100)
+-- Putting a fighter on solid, open ground at a point the game may not have loaded yet. In order: move there and
+-- hold still while the world's collision loads; find the floor near the spot's height (never a roof above it or a
+-- tunnel below it); check a body-sized space there is empty (no lounger, chair, bin, car, wall or tree), else step
+-- to the nearest empty point within 5 m (the server expects each fighter within 6 m of their point); let the body
+-- settle onto the floor; only then freeze. Every step is written to the VI-MP log as "battles: place ...".
+local CLEAR_FLAGS = 1 + 2 + 16 + 256   -- the map, vehicles, objects, plants
+local shapeTests = true                -- off after the first answer that is not understood (then floor only)
+local function plog(fmt, ...) print(('battles: place ' .. fmt):format(...)) end
+
+local function waitForCollision(ped, x, y, z)
+    local t0 = GetGameTimer()
+    while GetGameTimer() - t0 < 8000 do
+        call('RequestCollisionAtCoord', x, y, z)
+        call('RequestAdditionalCollisionAtCoord', x, y, z)
+        if call('HasCollisionLoadedAroundEntity', ped) and GetGameTimer() - t0 > 600 then return true, GetGameTimer() - t0 end
+        Wait(50)
     end
-    return z
+    return false, 8000
 end
+
+-- The floor at (x, y) nearest the height z: looked for from just above it, so a roof higher up is not taken.
+local function floorAt(x, y, z)
+    for _, above in ipairs({ 2.5, 1.0, 4.0 }) do
+        local ok, gz = GetGroundZFor_3dCoord(x, y, z + above)
+        if ok and gz and gz ~= 0.0 and math.abs(gz - z) < 3.5 then return gz end
+    end
+    return nil
+end
+
+-- Is a standing body's space at (x, y) on floor gz empty? The capsule runs from knee height to above the head, so
+-- the floor itself is not hit but a seat, a table, a car or a wall is. nil = the test could not be run.
+local function bodySpaceClear(x, y, gz, ped)
+    if not shapeTests then return nil end
+    local ok, h = pcall(StartShapeTestCapsule, x, y, gz + 0.55, x, y, gz + 1.85, 0.42, CLEAR_FLAGS, ped, 7)
+    if not ok or type(h) ~= 'number' then
+        shapeTests = false; plog('shape test unavailable (%s): floor only', tostring(h)); return nil
+    end
+    for _ = 1, 20 do
+        local ok2, status, hit, endc, normal, ent = pcall(GetShapeTestResult, h)
+        if not ok2 or type(status) ~= 'number' then
+            shapeTests = false; plog('shape test answer not understood (%s): floor only', tostring(status)); return nil
+        end
+        if status == 2 then
+            local blocked = hit == true or hit == 1
+            if blocked then plog('blocked at %.1f %.1f (%s)', x, y, tostring(ent)) end
+            return not blocked
+        end
+        if status == 0 then return nil end
+        Wait(0)
+    end
+    return nil
+end
+
+-- The nearest point within 5 m of (x, y) that has a floor close to z and an empty body space.
+local function findOpenSpot(x, y, z, ped)
+    local rings = { { 0.0, 1 }, { 1.5, 8 }, { 3.0, 8 }, { 4.5, 12 } }
+    local firstFloor = nil
+    for _, ring in ipairs(rings) do
+        local r, n = ring[1], ring[2]
+        for k = 0, n - 1 do
+            local a = (k / n) * 2 * math.pi
+            local px, py = x + math.cos(a) * r, y + math.sin(a) * r
+            local gz = floorAt(px, py, z)
+            if gz then
+                firstFloor = firstFloor or { px, py, gz }
+                local clear = bodySpaceClear(px, py, gz, ped)
+                if clear ~= false then return px, py, gz, clear == true and 'clear' or 'floor only' end
+            end
+        end
+    end
+    if firstFloor then return firstFloor[1], firstFloor[2], firstFloor[3], 'nothing clear within 5 m' end
+    return x, y, nil, 'no floor found'
+end
+
 local function placeAt(sp)
     local deadline = GetGameTimer() + 15000
     while IsEntityDead(PlayerPedId()) and GetGameTimer() < deadline do Wait(100) end
     local ped = PlayerPedId()
-    local x, y = sp.x + 0.0, sp.y + 0.0
-    local z = groundAt(x, y, sp.z + 0.0)
-    SetEntityCoords(ped, x, y, z)
-    SetEntityHeading(ped, (sp.heading or 0.0) + 0.0)
+    local x, y, z = sp.x + 0.0, sp.y + 0.0, sp.z + 0.0
+    -- Hold still above the point while the world loads, so nothing is fallen through on the way.
     FreezeEntityPosition(ped, true)
+    SetEntityCoords(ped, x, y, z + 1.0)
+    SetEntityHeading(ped, (sp.heading or 0.0) + 0.0)
+    local loaded, ms = waitForCollision(ped, x, y, z)
+    local px, py, gz, how = findOpenSpot(x, y, z, ped)
+    ped = PlayerPedId()
+    if gz then
+        SetEntityCoords(ped, px, py, gz + 1.0)
+        SetEntityHeading(ped, (sp.heading or 0.0) + 0.0)
+        -- Let the body come down onto the floor itself (feet on it, not sunk into it), then hold it there.
+        FreezeEntityPosition(ped, false)
+        local t0 = GetGameTimer()
+        while GetGameTimer() - t0 < 1200 do
+            Wait(100)
+            if GetGameTimer() - t0 > 300 and not call('IsPedFalling', ped) then break end
+        end
+        FreezeEntityPosition(ped, true)
+    else
+        -- No floor near the spot's height: stand above the point rather than inside it, and say so.
+        SetEntityCoords(ped, x, y, z + 1.2)
+    end
+    local c = GetEntityCoords(ped)
+    plog('%s at %.1f %.1f %.1f (asked %.1f %.1f %.1f, moved %.1f m, collision %s in %d ms, floor %s)',
+        how, c.x, c.y, c.z, x, y, z, math.sqrt((c.x - x) ^ 2 + (c.y - y) ^ 2), loaded and 'loaded' or 'NOT loaded',
+        ms, gz and ('%.2f'):format(gz) or 'none')
     return ped
 end
 
@@ -126,6 +211,9 @@ RegisterNetEvent('battles:round', function(r)
     fighting, inFight = r, true
     keepGunFor = r.weapon
     if r.opponentId then oppId = tonumber(r.opponentId) end
+    -- The server starts the fight (countdown + 2) seconds after sending this, so the freeze ends then too, however
+    -- long getting onto the spot took: both players are let go together, and never before the server's own count.
+    local fightAt = GetGameTimer() + (r.countdown + 2) * 1000
     CreateThread(function()
         local ped = placeAt(r.spawn)
         -- Same health and the same gun for both.
@@ -135,10 +223,13 @@ RegisterNetEvent('battles:round', function(r)
         local ok, why = GiveWeaponToPed(ped, r.weapon, r.ammo)
         if not ok then print(('battles: the fight weapon was not given: %s'):format(tostring(why))) end
         ui({ kind = 'round', round = r.round, me = r.me, them = r.them, opponent = r.opponent, money = r.money })
-        for n = r.countdown, 1, -1 do
-            ui({ kind = 'count', n = n })
-            RequestCollisionAtCoord(r.spawn.x + 0.0, r.spawn.y + 0.0, r.spawn.z + 0.0)
-            Wait(1000)
+        local shown = nil
+        while true do
+            local left = fightAt - GetGameTimer()
+            if left <= 0 then break end
+            local n = math.ceil(left / 1000)
+            if n <= r.countdown and n ~= shown then shown = n; ui({ kind = 'count', n = n }) end
+            Wait(math.min(50, left))
         end
         FreezeEntityPosition(PlayerPedId(), false)
         ui({ kind = 'count', n = 0 })
