@@ -450,9 +450,9 @@ async function liveBattle(usd, nameA, nameB, kills) {
     const h = await api({ action: 'claim', ticket: (await api(signed('A', 'ticket', id2))).body.ticket, name: 'Alice', here: true }, '198.51.100.1');
     eq(h.body.name, 'Alice', 'FIGHT from free roam: the fight takes the player already on the server, own name kept');
     eq(h.body.here, true, 'and the app is told not to restart the game');
-    eq((await api({ action: 'claim', ticket: (await api(signed('B', 'ticket', id2))).body.ticket, name: 'Bob', here: true }, '198.51.100.2')).code, 409, 'a game open but not on the server is told to close it');
-    eq((await api({ action: 'claim', ticket: (await api(signed('B', 'ticket', id2))).body.ticket, name: 'Bob', here: true }, '198.51.100.1')).code, 409, 'nobody takes the other side with the same player');
-    eq((await api({ action: 'claim', ticket: (await api(signed('B', 'ticket', id2))).body.ticket, name: 'Kim', here: true }, '198.51.100.9')).code, 409, 'a player already in another fight is not taken');
+    eq((await api({ action: 'claim', ticket: (await api(signed('B', 'ticket', id2))).body.ticket, name: 'Bob', here: true }, '198.51.100.2')).body.error, 'Your game is open but not on the Online Battles server. Close it, then press Fight again.', 'a game open but not on the server is told to close it');
+    eq((await api({ action: 'claim', ticket: (await api(signed('B', 'ticket', id2))).body.ticket, name: 'Bob', here: true }, '198.51.100.1')).body.error, 'You cannot fight yourself.', 'nobody takes the other side with the same player');
+    eq((await api({ action: 'claim', ticket: (await api(signed('B', 'ticket', id2))).body.ticket, name: 'Kim', here: true }, '198.51.100.9')).body.error, 'Your game is open but not on the Online Battles server. Close it, then press Fight again.', 'a player already in another fight is not taken');
     writeState({ players: [{ id: 3, name: 'Alice', ip: '198.51.100.1' }, { id: 5, name: 'Bobby', ip: '198.51.100.2' }], battles: [], results: [] });
     await bridgeTick();
     eq((await api({ action: 'claim', ticket: (await api(signed('B', 'ticket', id2))).body.ticket, name: 'Bob', here: true }, '198.51.100.2')).body.name, 'Bobby', 'the one player from that address is taken, whatever their game name');
