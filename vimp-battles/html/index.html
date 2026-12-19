@@ -75,8 +75,59 @@
           background: var(--panel); border: 1px solid rgba(255,207,51,.35); color: var(--gold); font-weight: 800; font-size: 17px;
           white-space: nowrap; box-shadow: 0 6px 24px rgba(0,0,0,.45); }
 
+  /* Challenges made in the game */
+  #aim { position: fixed; bottom: 150px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+         padding: 8px 18px 8px 8px; border-radius: 999px; background: var(--panel); border: 1px solid rgba(25,230,140,.35);
+         font-weight: 800; font-size: 16px; white-space: nowrap; box-shadow: 0 6px 24px rgba(0,0,0,.45); animation: dropx .25s ease-out; }
+  .key { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 30px; padding: 0 8px; border-radius: 8px;
+         background: #fff; color: #0a0d16; font-weight: 900; font-size: 15px; box-shadow: 0 3px 0 #8a93a8; }
+  #aim b { color: var(--green); }
+  #menu { position: fixed; right: 40px; top: 50%; transform: translateY(-50%); width: 430px; max-height: 82vh; display: flex; flex-direction: column;
+          background: var(--panel); border-radius: 22px; border: 1px solid rgba(255,255,255,.08); box-shadow: 0 20px 70px rgba(0,0,0,.6);
+          overflow: hidden; animation: fromright .3s ease-out; }
+  #menu .hd { padding: 18px 22px 12px; display: flex; justify-content: space-between; align-items: center; }
+  #menu .hd .t { font-size: 13px; letter-spacing: 3px; font-weight: 900; color: var(--green); }
+  #menu .x { background: none; border: 0; color: #9aa3b5; font-size: 26px; cursor: pointer; line-height: 1; }
+  #menu .sec { padding: 4px 22px 14px; }
+  #menu .lbl { font-size: 11px; letter-spacing: 2px; color: #9aa3b5; font-weight: 800; margin: 6px 0 8px; }
+  #who { overflow-y: auto; max-height: 34vh; display: flex; flex-direction: column; gap: 6px; }
+  .pl { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-radius: 12px; cursor: pointer;
+        background: rgba(255,255,255,.04); border: 1px solid transparent; font-weight: 700; }
+  .pl:hover, .pl.sel { border-color: var(--green); background: rgba(25,230,140,.08); }
+  .pl.busy { opacity: .45; cursor: default; }
+  .pl .m { font-size: 12px; color: #9aa3b5; font-weight: 700; }
+  .amts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .amt { padding: 12px 0; border-radius: 12px; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.04); color: #fff;
+         font-weight: 900; font-size: 17px; cursor: pointer; }
+  .amt.sel { border-color: var(--gold); color: var(--gold); background: rgba(255,207,51,.1); }
+  .go { width: 100%; margin-top: 14px; padding: 15px; border-radius: 14px; border: 0; background: var(--green); color: #04150c;
+        font-weight: 900; font-size: 18px; letter-spacing: .5px; cursor: pointer; }
+  .go:disabled { background: #2a3040; color: #7a8296; cursor: default; }
+  .go.alt { background: rgba(255,255,255,.08); color: #fff; }
+  .note { font-size: 13px; color: #9aa3b5; margin-top: 10px; line-height: 1.5; }
+  .stat { margin: 0 22px 14px; padding: 14px 16px; border-radius: 14px; background: rgba(255,207,51,.08); border: 1px solid rgba(255,207,51,.3); }
+  .stat .h { font-weight: 900; font-size: 17px; color: var(--gold); }
+  .stat.bad { background: rgba(255,75,92,.08); border-color: rgba(255,75,92,.35); } .stat.bad .h { color: var(--red); }
+  .stat.ok { background: rgba(25,230,140,.08); border-color: rgba(25,230,140,.35); } .stat.ok .h { color: var(--green); }
+  #inv { position: fixed; top: 28px; left: 50%; transform: translateX(-50%); width: 420px; padding: 18px 20px; border-radius: 18px; background: var(--panel);
+         border: 1px solid rgba(255,207,51,.45); box-shadow: 0 14px 50px rgba(0,0,0,.6); animation: dropx .3s ease-out; }
+  #inv .h { font-size: 12px; letter-spacing: 2.5px; color: var(--gold); font-weight: 900; }
+  #inv .n { font-size: 22px; font-weight: 900; margin: 6px 0 2px; }
+  #inv .s { color: #c3c9d6; font-size: 15px; }
+  #inv .row { display: flex; gap: 8px; margin-top: 14px; }
+  #inv .row .go { margin-top: 0; padding: 12px; font-size: 16px; }
+  #inv .bar { height: 4px; border-radius: 4px; background: rgba(255,255,255,.1); margin-top: 14px; overflow: hidden; }
+  #inv .bar i { display: block; height: 100%; background: var(--gold); transition: width 1s linear; }
+  #toast { position: fixed; top: 28px; left: 50%; transform: translateX(-50%); width: 420px; padding: 16px 20px; border-radius: 18px; background: var(--panel);
+           border: 1px solid rgba(25,230,140,.35); box-shadow: 0 14px 50px rgba(0,0,0,.6); animation: dropx .3s ease-out; }
+  #toast .h { font-weight: 900; font-size: 17px; } #toast .s { color: #c3c9d6; font-size: 14px; margin-top: 4px; line-height: 1.45; }
+  #toast.bad { border-color: rgba(255,75,92,.4); } #toast.bad .h { color: var(--red); }
+  #toast.ok .h { color: var(--green); } #toast.wait .h { color: var(--gold); }
+
   @keyframes pop { from { transform: translate(-50%, -50%) scale(.85); opacity: 0 } to { transform: translate(-50%, -50%) scale(1); opacity: 1 } }
   @keyframes count { 0% { transform: scale(1.8); opacity: 0 } 25% { transform: scale(1); opacity: 1 } 85% { opacity: 1 } 100% { transform: scale(.85); opacity: 0 } }
+  @keyframes dropx { from { transform: translate(-50%, -24px); opacity: 0 } to { transform: translate(-50%, 0); opacity: 1 } }
+  @keyframes fromright { from { transform: translate(40px, -50%); opacity: 0 } to { transform: translate(0, -50%); opacity: 1 } }
   @keyframes slide { from { transform: translateY(-30px); opacity: 0 } to { transform: none; opacity: 1 } }
   @keyframes blink { 0%, 100% { opacity: .25 } 50% { opacity: 1 } }
   @keyframes shake { 0%, 100% { margin-left: 0 } 25% { margin-left: -8px } 75% { margin-left: 8px } }
@@ -106,6 +157,27 @@
 <div id="edge" class="hide"></div>
 <div id="judge" class="hide">RULE BREAK DETECTED<br><span style="font-size:17px;font-weight:700">The server is checking…</span></div>
 
+<div id="aim" class="hide"><span class="key" id="aim-k">J</span><span>Challenge <b id="aim-n"></b> for SOL</span></div>
+<div id="menu" class="hide">
+  <div class="hd"><span class="t">ONLINE BATTLES</span><button class="x" id="menu-x">×</button></div>
+  <div id="menu-stat" class="stat hide"><div class="h" id="menu-stat-h"></div><div class="note" id="menu-stat-s" style="margin-top:4px"></div>
+    <button class="go alt hide" id="menu-reopen" style="margin-top:10px;padding:10px;font-size:15px">Open the stake page again</button></div>
+  <div id="menu-pick">
+    <div class="sec"><div class="lbl">PICK A PLAYER</div><div id="who"><div class="note">Loading who is online…</div></div></div>
+    <div class="sec"><div class="lbl">STAKE EACH</div><div class="amts" id="amts"></div>
+      <button class="go" id="send" disabled>Pick a player</button>
+      <div class="note">Same gun, same health, best of 3. Winner takes the pot minus 10%. Your stake is sent from your snakepot.com wallet, in your browser, once they accept. Nothing is charged before that.</div></div>
+  </div>
+</div>
+<div id="inv" class="hide">
+  <div class="h">ONLINE BATTLE CHALLENGE</div>
+  <div class="n" id="inv-n"></div>
+  <div class="s" id="inv-s"></div>
+  <div class="row"><button class="go" id="inv-yes">Accept</button><button class="go alt" id="inv-no">Decline</button></div>
+  <div class="note" id="inv-k"></div>
+  <div class="bar"><i id="inv-bar" style="width:100%"></i></div>
+</div>
+<div id="toast" class="hide"><div class="h" id="toast-h"></div><div class="s" id="toast-s"></div></div>
 <div id="end" class="card hide">
   <div class="tag">ONLINE BATTLE</div>
   <div class="title" id="end-title"></div>
@@ -151,8 +223,119 @@
     show('wait', true);
   }
 
+  // ---- challenges made in the game ----
+  const RES = (typeof GetParentResourceName === 'function' && GetParentResourceName()) || 'vimp-battles';
+  const post = (name, body) => fetch('https://' + RES + '/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }).catch(() => {});
+  const openUrl = (url) => { try { if (typeof window.invokeNative === 'function') window.invokeNative('openUrl', url); } catch (_) {} };
+  const dollars = (v) => '$' + Number(v).toFixed(2);
+  const pick = { to: null, name: '', usd: 0.5 };
+  let menuOpen = false, incoming = null, invTimer = null;
+  function toast(cls, h, sub, ms) {
+    const t = $('toast'); t.className = cls || ''; $('toast-h').textContent = h; $('toast-s').textContent = sub || '';
+    replay(t); show('toast', true);
+    if (ms) later('toast', ms, () => show('toast', false)); else clearTimeout(timers.toast);
+  }
+  function refreshSend() {
+    const b = $('send');
+    b.disabled = !pick.to;
+    b.textContent = pick.to ? 'Challenge ' + pick.name + ' · ' + dollars(pick.usd) : 'Pick a player';
+  }
+  function renderAmounts(list, min, max) {
+    const box = $('amts'); box.innerHTML = '';
+    (list || [0.25, 0.5, 1, 2, 5, 10]).filter((v) => v >= (min || 0.25) && v <= (max || 50)).forEach((v) => {
+      const el = document.createElement('button'); el.className = 'amt' + (v === pick.usd ? ' sel' : ''); el.textContent = dollars(v);
+      el.onclick = () => { pick.usd = v; [...box.children].forEach((c) => c.classList.toggle('sel', c === el)); refreshSend(); };
+      box.appendChild(el);
+    });
+  }
+  function renderWho(list) {
+    const box = $('who'); box.innerHTML = '';
+    if (!list || !list.length) { box.innerHTML = '<div class="note">Nobody else is in the server right now.</div>'; return; }
+    list.sort((a, b) => (a.busy - b.busy) || ((a.m == null ? 1e9 : a.m) - (b.m == null ? 1e9 : b.m)));
+    list.forEach((p) => {
+      const el = document.createElement('div');
+      el.className = 'pl' + (p.busy ? ' busy' : '') + (pick.to === p.id ? ' sel' : '');
+      el.innerHTML = '<span></span><span class="m"></span>';
+      el.children[0].textContent = p.name;
+      el.children[1].textContent = p.busy ? 'in a battle' : (p.m != null ? p.m + ' m away' : 'far away');
+      if (!p.busy) el.onclick = () => { pick.to = p.id; pick.name = p.name; [...box.children].forEach((c) => c.classList.toggle('sel', c === el)); refreshSend(); };
+      box.appendChild(el);
+    });
+  }
+  function menuStatus(cls, h, sub, reopen) {
+    $('menu-stat').className = 'stat ' + (cls || ''); $('menu-stat-h').textContent = h; $('menu-stat-s').textContent = sub || '';
+    show('menu-stat', !!h); show('menu-reopen', !!reopen);
+  }
+  function showInvite(inv, key) {
+    incoming = inv;
+    $('inv-n').textContent = inv.name + ' wants a 1v1';
+    $('inv-s').textContent = dollars(inv.usd) + ' each · winner gets ' + dollars(inv.usd * 2 * 0.9);
+    $('inv-k').textContent = 'Press ' + (key || 'J') + ', then click Accept or Decline.';
+    const total = (inv.seconds || 30) * 1000, start = Date.now();
+    clearInterval(invTimer);
+    $('inv-bar').style.width = '100%';
+    invTimer = setInterval(() => {
+      const left = Math.max(0, total - (Date.now() - start));
+      $('inv-bar').style.width = (100 * left / total) + '%';
+      if (!left) { clearInterval(invTimer); show('inv', false); incoming = null; }
+    }, 250);
+    replay($('inv')); show('inv', true);
+  }
+  function answer(yes) {
+    if (!incoming) return;
+    post('answer', { id: incoming.id, yes });
+    clearInterval(invTimer); show('inv', false);
+    if (yes) toast('wait', 'Accepted', 'snakepot.com opens in your browser in a moment so you can stake.', 0);
+    incoming = null;
+  }
+  $('inv-yes').onclick = () => answer(true);
+  $('inv-no').onclick = () => answer(false);
+  $('menu-x').onclick = () => post('close');
+  $('menu-reopen').onclick = () => post('reopen');
+  $('send').onclick = () => { if (pick.to) { post('challenge', { to: pick.to, usd: pick.usd }); $('send').disabled = true; $('send').textContent = 'Sending…'; } };
+  document.addEventListener('keydown', (e) => { if (menuOpen && (e.key === 'Escape' || e.key === 'Backspace')) post('escape'); });
+
   window.addEventListener('message', (e) => {
     const m = e.data || {};
+    if (m.kind === 'aim') {
+      if (m.target && m.target.name) { $('aim-n').textContent = m.target.name; $('aim-k').textContent = m.key || 'J'; show('aim', true); }
+      else show('aim', false);
+      return;
+    }
+    if (m.kind === 'menu') {
+      menuOpen = !!m.open; show('menu', menuOpen); if (menuOpen) show('aim', false);
+      if (menuOpen) {
+        pick.to = m.target ? m.target.id : null; pick.name = m.target ? m.target.name : '';
+        renderAmounts(m.amounts, m.minUsd, m.maxUsd); refreshSend();
+        show('menu-pick', true); menuStatus('', '');
+        if (m.staking) menuStatus('wait', 'Stake ' + dollars(m.staking.usd) + ' vs ' + m.staking.name, 'Finish staking on snakepot.com in your browser. The fight starts here once both stakes are in.', true);
+        if (m.incoming) show('inv', true);
+      }
+      return;
+    }
+    if (m.kind === 'who') { renderWho(m.list || []); return; }
+    if (m.kind === 'invited') { showInvite(m.invite, m.key); return; }
+    if (m.kind === 'openurl') { openUrl(m.url); return; }
+    if (m.kind === 'invitestate') {
+      const st = m.s || {};
+      const n = st.name || 'They';
+      if (st.state === 'sent') { toast('wait', 'Challenge sent to ' + n, dollars(st.usd) + ' each. Waiting for their answer…', 0); post('close'); }
+      else if (st.state === 'declined') toast('bad', n + ' declined', 'Pick someone else in the Battles app.', 6000);
+      else if (st.state === 'expired') toast('bad', 'No answer from ' + n, 'The challenge ran out.', 6000);
+      else if (st.state === 'error') { toast('bad', 'Could not send that challenge', st.text || '', 7000); refreshSend(); }
+      else if (st.state === 'staking') toast('wait', n + ' accepted', 'Opening snakepot.com so you can stake…', 0);
+      else if (st.state === 'link') {
+        const left = st.left ? Math.ceil(st.left / 60000) + ' min left' : '';
+        const them = st.themStaked ? n + ' has staked ✓' : 'Waiting for ' + n + ' to stake';
+        toast(st.meStaked ? 'ok' : 'wait', st.meStaked ? 'You have staked ' + dollars(st.usd) : 'Stake ' + dollars(st.usd) + ' on snakepot.com',
+              (st.meStaked ? '' : 'It opened in your browser. ') + them + (left ? ' · ' + left : '') + '. The fight starts here by itself.', 0);
+        if (menuOpen) menuStatus(st.meStaked ? 'ok' : 'wait', st.meStaked ? 'Staked' : 'Stake ' + dollars(st.usd) + ' vs ' + n, them, !st.meStaked);
+      }
+      else if (st.state === 'live') toast('ok', 'Both staked', 'Your fight against ' + n + ' is starting…', 5000);
+      else if (st.state === 'cancelled') toast('bad', 'Challenge off', st.text || 'Both stakes were not in on time. Every stake is refunded.', 9000);
+      else if (st.state === 'failed') toast('bad', 'Challenge off', st.text || 'snakepot.com did not answer. Nothing was charged.', 9000);
+      return;
+    }
     setMoney(m.money);
     if (m.kind === 'hello' || m.kind === 'waiting') waiting(m.opponent);
     if (m.kind === 'round') {

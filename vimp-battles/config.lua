@@ -69,3 +69,15 @@ Battles.debug = true
 -- cheat flag is sent (nobody is banned on a limit that is still a guess). Set false only after the limits above are
 -- set from a real fight's log.
 Battles.calibrate = true
+
+-- Challenges made in the game: the Battles app on the phone, or the key below while looking at a player. The other
+-- player gets a pop-up; once they accept, snakepot.com opens in each one's browser on that challenge to stake.
+Battles.invite = {
+    key = 'J',                            -- opens the Battles panel (each player can change it in the key settings)
+    amounts = { 0.25, 0.5, 1, 2, 5, 10 },  -- the stake buttons, in dollars
+    minUsd = 0.25, maxUsd = 50,           -- the backend checks the stake again (its BATTLES_MAX_USD)
+    answerSeconds = 30,                   -- how long the other player has to accept
+    cooldownSeconds = 10,                 -- between one player's challenges
+    lookMetres = 25, lookDegrees = 10,    -- who counts as the player you are looking at
+    site = 'https://snakepot.com/',       -- a stake link must start with this, or it is not passed on
+}

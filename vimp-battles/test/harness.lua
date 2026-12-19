@@ -12,6 +12,8 @@ Battles.showUpSeconds = 14
 Battles.roundSeconds = 30
 Battles.debug = false
 Battles.otherGunGraceSeconds = 1
+Battles.invite.answerSeconds = 2
+Battles.invite.cooldownSeconds = 1
 Battles.calibrate = false   -- the tests check real verdicts; test 22 makes one battle a calibration one
 
 local W = Battles.weapon
@@ -87,13 +89,16 @@ local function battle(id, a, b) battles[#battles + 1] = { id = id, a = { name = 
 -- Like the real battles service, every write carries ALL current flags (it rebuilds them every 2 s), so one
 -- scenario's write never wipes another scenario's flag before the server has read it.
 local allFlags = {}
+local allInvites = {}      -- what the backend says about in-game challenges, kept across writes like the flags
 local function pushCommands(extra)
     local ok = {}
     for _, bt in ipairs(battles) do if not bt.noFiles then ok[bt.id] = { a = true, b = true } end end
     for _, f in ipairs((extra or {}).flags or {}) do allFlags[#allFlags + 1] = f end
+    for k, v in pairs((extra or {}).invites or {}) do allInvites[k] = v end
     local c = { battles = battles, filesOk = ok }
     for k, v in pairs(extra or {}) do c[k] = v end
     c.flags = allFlags
+    c.invites = allInvites
     files['data/commands.json'] = json.encode(c)
 end
 local function waitFor(fn, ms) local t = GetGameTimer() + (ms or 20000) while GetGameTimer() < t do if fn() then return true end Wait(100) end return false end
@@ -419,6 +424,86 @@ CreateThread(function()
             expect('t-pay', 'win', 'A33', '29 the battle is won')
             local o = events('battles:over', idOf('A33'))[1]
             check('29 the win screen knows the side and the stake', o and o.more[1] == 'a' and o.more[2] and o.more[2].stake == 2500000)
+        end,
+        -- 30. A challenge made in the game: sent, accepted, both told; the pair goes to the backend with this server's
+        --     own names and addresses; each player gets only their own stake link; live when the backend says so.
+        function()
+            local a = join('Rico', '10.7.0.1'); local b = join('Vee', '10.7.0.2')
+            source = a; H['battles:invite']({ to = b, usd = 0.5 })
+            local got = events('battles:invited', b)[1]
+            check('30 the other player gets the challenge', got and got.data.name == 'Rico' and got.data.usd == 0.5)
+            local sent = events('battles:invitestate', a)[1]
+            check('30 the sender is told it was sent', sent and sent.data.state == 'sent' and sent.data.name == 'Vee')
+            source = a; H['battles:answer']({ id = got.data.id, yes = true })
+            check('30 the sender cannot accept their own challenge', #events('battles:invitestate', b) == 0)
+            source = b; H['battles:answer']({ id = got.data.id, yes = true })
+            check('30 both are told it is accepted', waitFor(function()
+                local x, y = events('battles:invitestate', a), events('battles:invitestate', b)
+                return x[#x] and x[#x].data.state == 'staking' and y[#y] and y[#y].data.state == 'staking' end, 2000))
+            local gid = got.data.id
+            local inState = nil
+            check('30 the accepted pair goes to the backend', waitFor(function()
+                for _, i in ipairs(stateNow().invites or {}) do if i.id == gid then inState = i return true end end end, 3000))
+            check('30 with this server\'s own names and addresses', inState and inState.a.name == 'Rico' and inState.a.ip == '10.7.0.1'
+                and inState.b.name == 'Vee' and inState.b.ip == '10.7.0.2' and inState.usd == 0.5)
+            pushCommands({ invites = { [gid] = { status = 'staking', left = 290000,
+                a = { link = 'https://snakepot.com/games/online-battles?invite=ob-1&k=aaa', staked = false },
+                b = { link = 'https://snakepot.com/games/online-battles?invite=ob-1&k=bbb', staked = true } } } })
+            local la, lb = nil, nil
+            check('30 each player gets a stake link', waitFor(function()
+                for _, e in ipairs(events('battles:invitestate', a)) do if e.data.state == 'link' then la = e.data end end
+                for _, e in ipairs(events('battles:invitestate', b)) do if e.data.state == 'link' then lb = e.data end end
+                return la and lb end, 3000))
+            check('30 only their own link', la and lb and la.url:find('k=aaa', 1, true) and lb.url:find('k=bbb', 1, true) and not la.url:find('bbb', 1, true))
+            check('30 and who has staked', la and lb and la.themStaked == true and la.meStaked == false and lb.meStaked == true)
+            pushCommands({ invites = { [gid] = { status = 'live' } } })
+            check('30 both are told it is live', waitFor(function()
+                local x, y = events('battles:invitestate', a), events('battles:invitestate', b)
+                return x[#x].data.state == 'live' and y[#y].data.state == 'live' end, 3000))
+            Wait(1200)
+            local still = false
+            for _, i in ipairs(stateNow().invites or {}) do if i.id == gid then still = true end end
+            check('30 and it is no longer sent to the backend', not still)
+        end,
+        -- 31. Refusals, a decline, no answer, and a stake link that is not snakepot's.
+        function()
+            local a = join('Mo', '10.7.1.1'); local b = join('Jo', '10.7.1.2'); local c = join('Lo', '10.7.1.3')
+            local function lastErr(id) local x = events('battles:invitestate', id) return x[#x] and x[#x].data end
+            source = a; H['battles:invite']({ to = a, usd = 1 })
+            check('31 nobody can challenge themself', lastErr(a) and lastErr(a).state == 'error' and #events('battles:invited', a) == 0)
+            source = a; H['battles:invite']({ to = b, usd = 0.10 })
+            check('31 under $0.25 is refused', lastErr(a).state == 'error' and #events('battles:invited', b) == 0)
+            source = a; H['battles:invite']({ to = b, usd = 9999 })
+            check('31 over the most is refused', lastErr(a).state == 'error' and #events('battles:invited', b) == 0)
+            source = a; H['battles:invite']({ to = 9999, usd = 1 })
+            check('31 a player who is not here is refused', lastErr(a).state == 'error')
+            source = a; H['battles:invite']({ to = b, usd = 1 })
+            local inv = events('battles:invited', b)[1]
+            source = c; H['battles:invite']({ to = b, usd = 1 })
+            check('31 a player with a challenge going cannot get another', lastErr(c).state == 'error' and #events('battles:invited', b) == 1)
+            source = c; H['battles:answer']({ id = inv.data.id, yes = true })
+            check('31 nobody else can answer it', lastErr(a).state == 'sent')
+            source = b; H['battles:answer']({ id = inv.data.id, yes = false })
+            check('31 a decline is passed on', lastErr(a).state == 'declined')
+            source = a; H['battles:invite']({ to = c, usd = 1 })
+            check('31 one challenge after another needs a moment', lastErr(a).state == 'error')
+            Wait(1200)
+            source = a; H['battles:invite']({ to = c, usd = 1 })
+            check('31 then the next one goes', lastErr(a).state == 'sent')
+            check('31 no answer: it runs out', waitFor(function() return lastErr(a).state == 'expired' end, 5000))
+            Wait(1200)
+            source = a; H['battles:invite']({ to = b, usd = 2 })
+            local inv2 = events('battles:invited', b)[2]
+            source = b; H['battles:answer']({ id = inv2.data.id, yes = true })
+            pushCommands({ invites = { [inv2.data.id] = { status = 'staking', left = 1000,
+                a = { link = 'https://evil.example/steal', staked = false }, b = { link = 'javascript:alert(1)', staked = false } } } })
+            Wait(2500)
+            local anyLink = false
+            for _, e in ipairs(events('battles:invitestate', a)) do if e.data.state == 'link' then anyLink = true end end
+            for _, e in ipairs(events('battles:invitestate', b)) do if e.data.state == 'link' then anyLink = true end end
+            check('31 a stake link that is not snakepot.com is never passed on', not anyLink)
+            pushCommands({ invites = { [inv2.data.id] = { status = 'cancelled', why = 'Both stakes were not in on time.' } } })
+            check('31 a challenge called off is passed on', waitFor(function() return lastErr(a).state == 'cancelled' and lastErr(b).state == 'cancelled' end, 3000))
         end,
         -- 17. An impostor connecting with a fighter's name from another address is refused.
         function()

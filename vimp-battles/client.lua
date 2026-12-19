@@ -20,12 +20,14 @@ end
 local fighting = nil      -- the current round's data while in a battle
 local inFight = false     -- this player is one of a battle's two fighters (from hello to the end)
 local oppId = nil         -- the opponent's server id
+local onFightStart = function() end   -- set below: closes the challenge menu if it is open
 
 -- ---- arriving ------------------------------------------------------------------------------------------------
 -- The server says hello until this game answers ready (the first one can arrive before this script runs).
 local helloWaiting, readySent = false, false
 RegisterNetEvent('battles:hello', function(info)
     inFight = true
+    onFightStart()
     ui({ kind = 'hello', opponent = info.opponent, money = info.money })
     if readySent then TriggerServerEvent('battles:ready') return end
     if helloWaiting then return end
@@ -296,3 +298,116 @@ RegisterNetEvent('battles:keepout', function(a)
     SetEntityCoords(ent, x, y, (ok and gz and math.abs(gz - p.z) < 15.0) and (gz + 1.0) or p.z)
     ui({ kind = 'keepout' })
 end)
+
+-- ---- challenges made in the game ----------------------------------------------------------------------------
+-- Look at a player near you (or pick one in the Battles app on the phone), choose a stake, and they get a pop-up.
+-- Once they accept, snakepot.com opens in each player's browser straight on that challenge to stake from their own
+-- wallet; the game never touches money. The fight starts by itself once both stakes are in.
+local menuOpen = false
+local aimed = nil          -- { id = server id, name } of the player in front of the camera, nearby
+local incoming = nil       -- { id, from, name, usd, untilAt } a challenge waiting for this player's answer
+local staking = nil        -- { id, url, usd, name, untilAt, opened } a challenge both accepted, being staked
+
+local function openMenu(target)
+    if inFight then return end
+    menuOpen = true
+    SetNuiFocus(true, true)
+    TriggerServerEvent('battles:who')
+    ui({ kind = 'menu', open = true, target = target or aimed, incoming = incoming, staking = staking,
+         amounts = B.invite.amounts, minUsd = B.invite.minUsd, maxUsd = B.invite.maxUsd })
+end
+local function closeMenu()
+    menuOpen = false
+    SetNuiFocus(false, false)
+    ui({ kind = 'menu', open = false })
+end
+onFightStart = function() if menuOpen then closeMenu() end; aimed = nil; ui({ kind = 'aim', target = false }) end
+AddEventHandler('battles:openMenu', function() openMenu(nil) end)     -- the phone's Battles app
+RegisterCommand('battles_menu', function() if menuOpen then closeMenu() else openMenu(nil) end end, false)
+RegisterKeyMapping('battles_menu', 'Online Battles: challenge a player', 'keyboard', B.invite.key)
+
+RegisterNUICallback('close', function(_, cb) closeMenu(); cb('ok') end)
+RegisterNUICallback('challenge', function(d, cb)
+    TriggerServerEvent('battles:invite', { to = tonumber(d.to), usd = tonumber(d.usd) })
+    cb('ok')
+end)
+RegisterNUICallback('answer', function(d, cb)
+    if incoming and d.id == incoming.id then TriggerServerEvent('battles:answer', { id = incoming.id, yes = d.yes == true }) end
+    incoming = nil
+    cb('ok')
+end)
+RegisterNUICallback('reopen', function(_, cb)
+    if staking and staking.url then ui({ kind = 'openurl', url = staking.url }) end
+    cb('ok')
+end)
+
+RegisterNetEvent('battles:who', function(list)
+    -- Distances for players this game can see; the rest are just far away.
+    local me = GetEntityCoords(PlayerPedId())
+    for _, p in ipairs(type(list) == 'table' and list or {}) do
+        local pl = GetPlayerFromServerId(p.id)
+        local ped = pl and pl ~= -1 and GetPlayerPed(pl) or 0
+        if ped ~= 0 then p.m = math.floor(#(GetEntityCoords(ped) - me)) end
+    end
+    ui({ kind = 'who', list = list })
+end)
+RegisterNetEvent('battles:invited', function(inv)
+    incoming = { id = inv.id, from = inv.from, name = inv.name, usd = inv.usd, untilAt = GetGameTimer() + (inv.seconds or 30) * 1000 }
+    ui({ kind = 'invited', invite = inv, key = B.invite.key })
+end)
+RegisterNetEvent('battles:invitestate', function(s)
+    if incoming and s.id == incoming.id and s.state ~= 'asked' then incoming = nil end
+    if s.state == 'link' then
+        local first = not (staking and staking.id == s.id and staking.opened)
+        staking = { id = s.id, url = s.url, usd = s.usd, name = s.name, opened = true }
+        if first then ui({ kind = 'openurl', url = s.url }) end        -- snakepot.com, straight on this challenge
+    elseif s.state == 'cancelled' or s.state == 'live' or s.state == 'failed' then
+        if staking and staking.id == s.id then staking = nil end
+    end
+    ui({ kind = 'invitestate', s = s })
+end)
+
+-- Who is in front of the camera: the nearest other player within reach and a narrow cone, checked 5 times a second
+-- (and not at all in a fight, a menu or a vehicle).
+CreateThread(function()
+    while true do
+        local wait = 200
+        local found = nil
+        if not inFight and not menuOpen and worldUp() and not IsPauseMenuActive() then
+            local ped = PlayerPedId()
+            if not IsPedInAnyVehicle(ped, false) then
+                local me = GetEntityCoords(ped)
+                local rot = call('GetGameplayCamRot', 2)
+                local yaw = (rot and rot.z) or GetEntityHeading(ped)
+                local best = B.invite.lookMetres + 0.0
+                for _, pl in ipairs(GetActivePlayers()) do
+                    if pl ~= PlayerId() then
+                        local op = GetPlayerPed(pl)
+                        if op ~= 0 then
+                            local p = GetEntityCoords(op)
+                            local dx, dy = p.x - me.x, p.y - me.y
+                            local d = math.sqrt(dx * dx + dy * dy)
+                            if d < best and d > 0.5 then
+                                local bearing = math.deg(math.atan(-dx, dy))
+                                local off = ((yaw - bearing + 540) % 360) - 180
+                                if math.abs(off) < B.invite.lookDegrees then
+                                    best = d
+                                    found = { id = GetPlayerServerId(pl), name = GetPlayerName(pl) }
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        else
+            wait = 500
+        end
+        local was = aimed and aimed.id
+        aimed = found
+        if (found and found.id) ~= was then ui({ kind = 'aim', target = found, key = B.invite.key }) end
+        Wait(wait)
+    end
+end)
+
+-- Back out of the menu with Esc / Backspace like any game menu.
+RegisterNUICallback('escape', function(_, cb) closeMenu(); cb('ok') end)

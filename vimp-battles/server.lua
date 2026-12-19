@@ -591,6 +591,135 @@ local function sendGhosts()
     end
 end
 
+-- ---- challenges made in the game -----------------------------------------------------------------------------
+-- One player challenges another (the Battles panel, or looking at them) and the other accepts. The pair goes to the
+-- backend in state.json, which makes it a battle and sends each player a private stake link back in
+-- commands.json. Nothing here touches money. The names and addresses sent are this server's own, and the backend
+-- checks the stake again; a game can only say whom it challenges and for how much.
+local invites = {}         -- id -> { id, from, to, usd, at, state = 'asked' | 'accepted', a, b, told }
+local lastInvite = {}      -- player id -> when they last sent a challenge
+local ID_CHARS = '0123456789abcdefghijklmnopqrstuvwxyz'
+local function inviteId()
+    local t = {}
+    for i = 1, 12 do local k = math.random(1, #ID_CHARS); t[i] = ID_CHARS:sub(k, k) end
+    return table.concat(t)
+end
+local function playing(id) local n = id and GetPlayerName(id) return n ~= nil and n ~= '' end
+local function inviteOf(id)
+    for _, inv in pairs(invites) do if inv.from == id or inv.to == id then return inv end end
+end
+local function nameOf(id) return GetPlayerName(id) or 'They' end
+local function tellBoth(inv, state, extra)
+    for _, who in ipairs({ inv.from, inv.to }) do
+        local s = { id = inv.id, state = state, usd = inv.usd, name = nameOf(who == inv.from and inv.to or inv.from) }
+        for k, v in pairs(extra or {}) do s[k] = v end
+        TriggerClientEvent('battles:invitestate', who, s)
+    end
+end
+
+RegisterNetEvent('battles:who', function()
+    local me = tonumber(source)
+    local busy = fighterIds()
+    local list = {}
+    for _, s in ipairs(GetPlayers()) do
+        local id = tonumber(s)
+        if id ~= me then list[#list + 1] = { id = id, name = GetPlayerName(id), busy = busy[id] ~= nil or inviteOf(id) ~= nil } end
+    end
+    TriggerClientEvent('battles:who', me, list)
+end)
+
+RegisterNetEvent('battles:invite', function(d)
+    local from = tonumber(source)
+    local function no(text) TriggerClientEvent('battles:invitestate', from, { state = 'error', text = text }) end
+    if type(d) ~= 'table' or not from then return end
+    local to = tonumber(d.to)
+    local usd = math.floor((tonumber(d.usd) or 0) * 100 + 0.5) / 100
+    local t = now()
+    if not to or to == from or not playing(to) then return no('That player is not in the server.') end
+    if not (usd >= B.invite.minUsd and usd <= B.invite.maxUsd) then
+        return no(('The stake must be $%.2f to $%d.'):format(B.invite.minUsd, B.invite.maxUsd))
+    end
+    local busy = fighterIds()
+    if busy[from] then return no('You are in a battle.') end
+    if busy[to] then return no(nameOf(to) .. ' is in a battle.') end
+    if inviteOf(from) then return no('You already have a challenge going.') end
+    if inviteOf(to) then return no(nameOf(to) .. ' already has a challenge going.') end
+    if lastInvite[from] and t - lastInvite[from] < B.invite.cooldownSeconds * 1000 then return no('Wait a few seconds before the next challenge.') end
+    lastInvite[from] = t
+    local id = inviteId()
+    invites[id] = { id = id, from = from, to = to, usd = usd, at = t, state = 'asked' }
+    TriggerClientEvent('battles:invited', to, { id = id, from = from, name = GetPlayerName(from), usd = usd, seconds = B.invite.answerSeconds })
+    TriggerClientEvent('battles:invitestate', from, { id = id, state = 'sent', name = GetPlayerName(to), usd = usd })
+    log('challenge %s: %s -> %s for $%.2f', id, GetPlayerName(from), GetPlayerName(to), usd)
+end)
+
+RegisterNetEvent('battles:answer', function(d)
+    local me = tonumber(source)
+    local inv = type(d) == 'table' and invites[tostring(d.id or '')] or nil
+    if not inv or inv.to ~= me or inv.state ~= 'asked' then return end
+    if d.yes == true then
+        -- The two connections as they are now: the fight will be between exactly these two.
+        inv.state, inv.acceptedAt = 'accepted', now()
+        inv.a = { name = GetPlayerName(inv.from), ip = ipOf(inv.from) }
+        inv.b = { name = GetPlayerName(inv.to), ip = ipOf(inv.to) }
+        tellBoth(inv, 'staking')
+        log('challenge %s accepted', inv.id)
+    else
+        TriggerClientEvent('battles:invitestate', inv.from, { id = inv.id, state = 'declined', name = nameOf(me), usd = inv.usd })
+        invites[inv.id] = nil
+    end
+end)
+
+-- Unanswered challenges run out; one whose sender left is dropped.
+local function inviteTimeouts()
+    local t = now()
+    for id, inv in pairs(invites) do
+        if inv.state == 'asked' and (t - inv.at > B.invite.answerSeconds * 1000 or not playing(inv.from) or not playing(inv.to)) then
+            if playing(inv.from) then TriggerClientEvent('battles:invitestate', inv.from, { id = id, state = 'expired', name = nameOf(inv.to), usd = inv.usd }) end
+            invites[id] = nil
+        end
+    end
+end
+
+-- What the backend says about each accepted challenge: each side's stake link while staking, then live or off.
+local function inviteNews(c)
+    local t = now()
+    local news = type(c.invites) == 'table' and c.invites or {}
+    local site = B.invite.site
+    for id, inv in pairs(invites) do
+        if inv.state == 'accepted' then
+            local n = news[id]
+            if type(n) == 'table' then
+                if n.status == 'staking' then
+                    inv.told = inv.told or {}
+                    for _, side in ipairs({ 'a', 'b' }) do
+                        local who = side == 'a' and inv.from or inv.to
+                        local mine, theirs = type(n[side]) == 'table' and n[side] or {}, type(n[other(side)]) == 'table' and n[other(side)] or {}
+                        local link = tostring(mine.link or '')
+                        if link:sub(1, #site) == site and playing(who) then
+                            local key = link .. tostring(mine.staked) .. tostring(theirs.staked)
+                            local told = inv.told[side]
+                            -- Each change at once, and every 20 s for the time left.
+                            if not told or told.key ~= key or t - told.at > 20000 then
+                                inv.told[side] = { key = key, at = t }
+                                TriggerClientEvent('battles:invitestate', who, { id = id, state = 'link', url = link, usd = inv.usd,
+                                    name = nameOf(side == 'a' and inv.to or inv.from), left = tonumber(n.left) or 0,
+                                    meStaked = mine.staked == true, themStaked = theirs.staked == true })
+                            end
+                        end
+                    end
+                elseif n.status == 'live' or n.status == 'settling' or n.status == 'done' then
+                    tellBoth(inv, 'live'); invites[id] = nil
+                else
+                    tellBoth(inv, 'cancelled', { text = type(n.why) == 'string' and n.why or nil }); invites[id] = nil
+                end
+            elseif t - inv.acceptedAt > 60000 then
+                tellBoth(inv, 'failed'); invites[id] = nil
+            end
+        end
+    end
+end
+
 local function readCommands()
     local raw = LoadResourceFile(RES, 'data/commands.json')
     if not raw or raw == '' then return end
@@ -658,6 +787,7 @@ local function readCommands()
         local bt = battles[tostring(id)]
         if bt and bt.phase == 'waiting' then finish(bt, 'refund', nil, 'cancelled') end
     end
+    inviteNews(c)
 end
 
 local function writeState()
@@ -676,7 +806,11 @@ local function writeState()
         end
     end
     for _, r in pairs(results) do res[#res + 1] = r end
-    SaveResourceFile(RES, 'data/state.json', json.encode({ seq = seq, players = players, battles = live, results = res }), -1)
+    local inv = {}
+    for id, i in pairs(invites) do
+        if i.state == 'accepted' then inv[#inv + 1] = { id = id, usd = i.usd, a = i.a, b = i.b } end
+    end
+    SaveResourceFile(RES, 'data/state.json', json.encode({ seq = seq, players = players, battles = live, results = res, invites = inv }), -1)
 end
 
 CreateThread(function()
@@ -699,6 +833,7 @@ CreateThread(function()
             end
         end
         sendGhosts()
+        if n % 2 == 0 then inviteTimeouts() end
         -- Finished battles leave memory once their result is taken.
         for i = #order, 1, -1 do
             local id = order[i]
