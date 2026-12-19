@@ -415,7 +415,7 @@ async function bridgeTick() {
     // No cheat flags here: there is nobody to award a win to until the battle is live.
     const waitIn = (bt) => {
       if (!bt.a.fightName) return;
-      cmd.battles.push({ id: bt.id, a: { name: bt.a.fightName, ip: bt.a.ip || '' }, b: { name: '', ip: '' }, stake: bt.stake, usd: bt.usd });
+      cmd.battles.push({ id: bt.id, a: { name: bt.a.fightName, ip: bt.a.ip || '', shown: bt.a.name || '' }, b: { name: '', ip: '' }, stake: bt.stake, usd: bt.usd });
       const v = integrity.get(bt.a.fightName);
       cmd.filesOk[bt.id] = v && v.ok ? { a: true } : {};
     };
@@ -460,7 +460,7 @@ async function bridgeTick() {
         cmd.cancel.push(id);
         continue;
       }
-      cmd.battles.push({ id, a: { name: bt0.a.fightName, ip: bt0.a.ip || '' }, b: { name: bt0.b.fightName, ip: bt0.b.ip || '' }, stake: bt0.stake, usd: bt0.usd });
+      cmd.battles.push({ id, a: { name: bt0.a.fightName, ip: bt0.a.ip || '', shown: bt0.a.name || '' }, b: { name: bt0.b.fightName, ip: bt0.b.ip || '', shown: bt0.b.name || '' }, stake: bt0.stake, usd: bt0.usd });
       const files = {};
       for (const s of ['a', 'b']) {
         const v = integrity.get(bt0[s].fightName);

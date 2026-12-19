@@ -33,6 +33,16 @@
   .dots span { display: inline-block; width: 10px; height: 10px; margin: 18px 5px 0; border-radius: 50%; background: var(--green); animation: blink 1.2s infinite; }
   .dots span:nth-child(2) { animation-delay: .2s; } .dots span:nth-child(3) { animation-delay: .4s; }
 
+  /* Waiting: a small box in the top left corner, out of the way (the players list is top right, push to talk bottom right). */
+  #wait.card { left: 22px; top: 22px; transform: none; min-width: 0; width: 340px; max-width: 340px; text-align: left; padding: 13px 16px 14px;
+               border-radius: 14px; background: rgba(14,16,22,.86); box-shadow: 0 10px 30px rgba(0,0,0,.45); animation: slide .3s ease-out; }
+  #wait .top { display: flex; justify-content: space-between; align-items: center; }
+  #wait .tag { font-size: 10.5px; letter-spacing: 2px; }
+  #wait .dots span { width: 6px; height: 6px; margin: 0 0 0 4px; }
+  #wait .title { font-size: 17px; font-weight: 800; margin: 6px 0 3px; letter-spacing: 0; }
+  #wait .sub { font-size: 12.5px; line-height: 1.35; color: #aeb5c4; }
+  #wait .chip { margin-top: 9px; padding: 4px 10px; font-size: 12.5px; }
+
   /* Countdown */
   #count { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
   #count .n { font-size: 220px; font-weight: 900; text-shadow: 0 10px 50px rgba(0,0,0,.85), 0 0 40px rgba(25,230,140,.35); animation: count 1s ease-out; }
@@ -82,6 +92,9 @@
   .key { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 30px; padding: 0 8px; border-radius: 8px;
          background: #fff; color: #0a0d16; font-weight: 900; font-size: 15px; box-shadow: 0 3px 0 #8a93a8; }
   #aim b { color: var(--green); }
+  #menu .back { display: inline-flex; align-items: center; gap: 5px; margin-right: 10px; padding: 5px 10px 5px 7px; border-radius: 8px; border: 0;
+                 background: rgba(255,255,255,.08); color: #ddd; font: 700 12px/1 inherit; letter-spacing: .04em; cursor: pointer; }
+  #menu .back:hover { background: rgba(255,255,255,.16); color: #fff; }
   #menu { position: fixed; right: 40px; top: 50%; transform: translateY(-50%); width: 430px; max-height: 82vh; display: flex; flex-direction: column;
           background: var(--panel); border-radius: 22px; border: 1px solid rgba(255,255,255,.08); box-shadow: 0 20px 70px rgba(0,0,0,.6);
           overflow: hidden; animation: fromright .3s ease-out; }
@@ -141,11 +154,10 @@
 </div>
 
 <div id="wait" class="card hide">
-  <div class="tag">ONLINE BATTLE · BEST OF 3</div>
+  <div class="top"><span class="tag">ONLINE BATTLE · BEST OF 3</span><span class="dots"><span></span><span></span><span></span></span></div>
   <div class="title" id="wait-title">Waiting for an opponent</div>
   <div class="sub" id="wait-sub"></div>
   <div class="chip" id="wait-pot"></div>
-  <div class="dots"><span></span><span></span><span></span></div>
 </div>
 
 <div id="count" class="hide"><div class="n" id="count-n">3</div></div>
@@ -159,7 +171,7 @@
 
 <div id="aim" class="hide"><span class="key" id="aim-k">J</span><span>Challenge <b id="aim-n"></b> for SOL</span></div>
 <div id="menu" class="hide">
-  <div class="hd"><span class="t">ONLINE BATTLES</span><button class="x" id="menu-x">×</button></div>
+  <div class="hd"><button class="back" id="menu-back" title="Back to the phone (YouTube keeps playing)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Phone</button><span class="t">ONLINE BATTLES</span><button class="x" id="menu-x">×</button></div>
   <div id="menu-stat" class="stat hide"><div class="h" id="menu-stat-h"></div><div class="note" id="menu-stat-s" style="margin-top:4px"></div>
     <button class="go alt hide" id="menu-reopen" style="margin-top:10px;padding:10px;font-size:15px">Open the stake page again</button></div>
   <div id="menu-pick">
@@ -217,7 +229,7 @@
     ['end', 'banner', 'bar'].forEach((id) => show(id, false));
     $('wait-title').textContent = opponent ? 'Waiting for ' + opponent : 'Waiting for an opponent';
     $('wait-sub').textContent = opponent ? 'They accepted. The countdown starts the moment they get in.'
-                                         : 'Your challenge is open on snakepot.com. The countdown starts the moment someone joins.';
+                                         : 'Open on snakepot.com. The countdown starts when someone joins.';
     $('wait-pot').textContent = money.stake ? 'Winner takes ' + sol(winLamports()) + ' SOL' + (money.usd ? ' (~' + usd(winUsd()) + ')' : '') : '';
     show('wait-pot', !!money.stake);
     show('wait', true);
@@ -293,6 +305,7 @@
   $('inv-yes').onclick = () => answer(true);
   $('inv-no').onclick = () => answer(false);
   $('menu-x').onclick = () => post('close');
+  $('menu-back').onclick = () => post('phone');
   $('menu-reopen').onclick = () => post('reopen');
   $('send').onclick = () => { if (pick.to) { post('challenge', { to: pick.to, usd: pick.usd }); $('send').disabled = true; $('send').textContent = 'Sending…'; } };
   document.addEventListener('keydown', (e) => { if (menuOpen && (e.key === 'Escape' || e.key === 'Backspace')) post('escape'); });

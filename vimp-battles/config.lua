@@ -53,6 +53,9 @@ Battles.killMinDamage = 40         -- the opponent's server-recorded hits this l
 -- ⚠️ The damage numbers are first guesses until the debug log of a real test fight shows the fight gun's real
 -- damage per hit and a player's real health: set them from that log before real money (see ONLINE_BATTLES.md).
 Battles.judgeSeconds = 2           -- wait this long after the first cheat, in case the other fighter is caught too
+-- A game's reported full health outside this range is ignored (then that player's own is used).
+Battles.minFightHealth = 50
+Battles.maxFightHealth = 5000
 Battles.godModeDamage = 600        -- this much recorded damage taken in one life without dying = extra health / god mode
 Battles.maxHitDamage = 150         -- one hit doing more than the fight gun can = modified damage
 Battles.maxHitsPerSecond = 8       -- more hits than the gun can fire in one second = modified fire rate

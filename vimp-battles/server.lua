@@ -88,6 +88,13 @@ local function pickArena()
     return list[math.random(#list)]
 end
 -- Two starting points close together, facing each other, somewhere new inside the circle every time.
+-- The name a fighter is shown by: their snakepot username when the site sent one, else their VI-MP name.
+local function shownName(v, fallback)
+    local n = tostring(v or ''):gsub('[%c<>]', ''):sub(1, 24)
+    return n ~= '' and n or fallback
+end
+local function shown(f) return f.shown or f.name end
+
 local function spawnPair(arena)
     local gap = B.spawnGap.min + math.random() * (B.spawnGap.max - B.spawnGap.min)
     local off, oa = math.random() * arena.radius * 0.4, math.random() * 2 * math.pi
@@ -187,6 +194,7 @@ local function startRound(bt)
     bt.fightFrom = nil
     bt.shotAt = { a = -1e9, b = -1e9 }
     local spawns = spawnPair(bt.arena)
+    local health = bt.a.maxHealth and bt.b.maxHealth and math.min(bt.a.maxHealth, bt.b.maxHealth) or bt.a.maxHealth or bt.b.maxHealth
     bt.live = { a = { dmgTaken = 0, fromOpp = 0, hits = {}, outside = nil, last = nil, warned = false, spawn = spawns[1] },
                 b = { dmgTaken = 0, fromOpp = 0, hits = {}, outside = nil, last = nil, warned = false, spawn = spawns[2] } }
     for i, side in ipairs({ 'a', 'b' }) do
@@ -196,8 +204,8 @@ local function startRound(bt)
         TriggerClientEvent('battles:round', f.id, {
             id = bt.id, round = bt.round, spawn = spawns[i], center = bt.arena.center, radius = bt.arena.radius,
             weapon = B.weapon, ammo = B.ammo, countdown = B.countdownSeconds, money = money(bt),
-            me = bt.score[side], them = bt.score[other(side)], opponent = bt[other(side)].name,
-            opponentId = bt[other(side)].id,
+            me = bt.score[side], them = bt.score[other(side)], opponent = shown(bt[other(side)]), myName = shown(bt[side]),
+            opponentId = bt[other(side)].id, health = health,
         })
     end
     -- Positions are only checked once both have been moved and frozen; the countdown covers the move.
@@ -315,7 +323,7 @@ AddEventHandler('playerDied', function(...)
         return endRound(bt, nil, 'someone outside the fight interfered')
     end
     if L.fromOpp >= B.killMinDamage and #L.hits > 0 then
-        return endRound(bt, opp, ('killed by %s, %d damage in %d hits'):format(bt[opp].name, L.fromOpp, #L.hits))
+        return endRound(bt, opp, ('killed by %s, %d damage in %d hits'):format(shown(bt[opp]), L.fromOpp, #L.hits))
     end
     -- Died with no real hits from the opponent (a fall, a suicide, an explosion): nobody wins the round.
     bt.selfDeaths[dead] = bt.selfDeaths[dead] + 1
@@ -360,10 +368,16 @@ AddEventHandler('playerDropped', function()
     tell(bt[other(side)].id, bt[side].name .. ' left. They have ' .. B.reconnectSeconds .. ' seconds to come back.')
 end)
 
-RegisterNetEvent('battles:ready', function()
+-- Each game also says its player's full health (a story save can raise it). Both fighters get the LOWER of the two
+-- every round, so neither starts with more; a game that lies can only lower it, for both.
+RegisterNetEvent('battles:ready', function(info)
     local id = tonumber(source)
     local bt = id and fighterIds()[id]
-    if bt then bt[sideOf(bt, id)].ready = true end
+    if not bt then return end
+    local f = bt[sideOf(bt, id)]
+    f.ready = true
+    local h = type(info) == 'table' and tonumber(info.maxHealth)
+    if h and h >= B.minFightHealth and h <= B.maxFightHealth then f.maxHealth = math.floor(h) end
 end)
 
 -- A fighter's own game says it fired (a miss reaches the server as nothing else). It only ever shows the
@@ -464,7 +478,7 @@ local function keepOut(bt, fighters, t)
 end
 
 local function hello(bt, side)
-    return { id = bt.id, opponent = bt[other(side)].name, money = money(bt) }
+    return { id = bt.id, opponent = shown(bt[other(side)]), myName = shown(bt[side]), money = money(bt) }
 end
 
 local function tick(bt, fighters)
@@ -531,7 +545,8 @@ local function tick(bt, fighters)
             if f.id and f.ready and not f.parked then
                 f.parked = true
                 bt.parkSpawns = bt.parkSpawns or spawnPair(bt.arena)
-                TriggerClientEvent('battles:park', f.id, { spawn = bt.parkSpawns[i], opponent = bt[other(side)].name, money = money(bt) })
+                TriggerClientEvent('battles:park', f.id, { spawn = bt.parkSpawns[i], opponent = bt[other(side)].name ~= '' and shown(bt[other(side)]) or nil, myName = shown(f), money = money(bt),
+                    weapon = B.weapon, ammo = B.ammo })
             end
         end
         if bt.b.name == '' then return end   -- no opponent yet: the host waits as long as the challenge is up
@@ -736,7 +751,7 @@ local function readCommands()
         -- A host waiting for an opponent (b has no name yet) is sent again with the opponent once they are in.
         local have = battles[id]
         if have and have.phase == 'waiting' and have.b.name == '' and type(b.b) == 'table' and tostring(b.b.name or '') ~= '' then
-            have.b = { name = tostring(b.b.name), ip = tostring(b.b.ip or ''):lower() }
+            have.b = { name = tostring(b.b.name), ip = tostring(b.b.ip or ''):lower(), shown = shownName(b.b.shown, tostring(b.b.name)) }
             have.started = now()
             if have.a.id then TriggerClientEvent('battles:hello', have.a.id, hello(have, 'a')) end
             log('%s: opponent %s is coming', id, have.b.name)
@@ -745,8 +760,8 @@ local function readCommands()
         if ok2 and not battles[id] and not results[id] and not acked[id] then
             battles[id] = { id = id, phase = 'waiting', started = now(), round = 0, arena = pickArena(), calibrate = B.calibrate == true,
                 stake = math.floor(tonumber(b.stake) or 0), usd = tonumber(b.usd) or 0,
-                a = { name = tostring(b.a.name), ip = tostring(b.a.ip or ''):lower() },
-                b = { name = tostring(b.b.name), ip = tostring(b.b.ip or ''):lower() },
+                a = { name = tostring(b.a.name), ip = tostring(b.a.ip or ''):lower(), shown = shownName(b.a.shown, tostring(b.a.name)) },
+                b = { name = tostring(b.b.name), ip = tostring(b.b.ip or ''):lower(), shown = shownName(b.b.shown, tostring(b.b.name)) },
                 score = { a = 0, b = 0 }, selfDeaths = { a = 0, b = 0 }, rounds = {}, flags = {},
                 shots = { a = {}, b = {} }, shotAt = { a = -1e9, b = -1e9 }, cheaters = {} }
             order[#order + 1] = id

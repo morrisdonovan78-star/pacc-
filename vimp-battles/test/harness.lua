@@ -59,7 +59,7 @@ TriggerClientEvent = function(ev, id, data, ...)
     -- The fake games do what a real client.lua does: say ready once in the world, stand at the spawn.
     if ev == 'battles:hello' and not p.neverReady then
         if p.dropHello then p.dropHello = false; return end      -- this one arrived before the script loaded
-        SetTimeout(100, function() source = id; H['battles:ready']() end)
+        SetTimeout(100, function() source = id; H['battles:ready']({ maxHealth = p.maxHealth }) end)
     elseif ev == 'battles:round' and not p.refuseTeleport then
         local sp = data.spawn
         if p.slowTeleport then SetTimeout(1200, function() p.pos = { x = sp.x, y = sp.y, z = sp.z } end)
@@ -504,6 +504,23 @@ CreateThread(function()
             check('31 a stake link that is not snakepot.com is never passed on', not anyLink)
             pushCommands({ invites = { [inv2.data.id] = { status = 'cancelled', why = 'Both stakes were not in on time.' } } })
             check('31 a challenge called off is passed on', waitFor(function() return lastErr(a).state == 'cancelled' and lastErr(b).state == 'cancelled' end, 3000))
+        end,
+        -- 32. Equal health: both fighters get the lower full health of the two; a silly report is ignored.
+        function()
+            local bt = battle('t-hp', 'A32', 'B32'); local a = join('A32', bt.a.ip); local b = join('B32', bt.b.ip)
+            bt.a.shown = 'EMINEM'; bt.b.shown = '<b>Rival</b>\n'
+            P[a].maxHealth = 300; P[b].maxHealth = 200; pushCommands()
+            fighting('t-hp')
+            local ra, rb = events('battles:round', a)[1], events('battles:round', b)[1]
+            check('32 the opponent is shown by their snakepot name', rb.data.opponent == 'EMINEM' and ra.data.myName == 'EMINEM', tostring(rb.data.opponent))
+            check('32 a snakepot name is cleaned before it is shown', ra.data.opponent == 'bRival/b', tostring(ra.data.opponent))
+            check('32 both get the lower full health', ra.data.health == 200 and rb.data.health == 200, tostring(ra.data.health) .. '/' .. tostring(rb.data.health))
+            local bt2 = battle('t-hp2', 'A33', 'B33'); local a2 = join('A33', bt2.a.ip); local b2 = join('B33', bt2.b.ip)
+            P[a2].maxHealth = 1e9; P[b2].maxHealth = 250; pushCommands()
+            fighting('t-hp2')
+            local r3 = events('battles:round', a2)[1]
+            check('32 no snakepot name: the VI-MP name', r3.data.opponent == 'B33' and r3.data.myName == 'A33', tostring(r3.data.opponent))
+            check('32 a silly full health is ignored', r3.data.health == 250, tostring(r3.data.health))
         end,
         -- 17. An impostor connecting with a fighter's name from another address is refused.
         function()

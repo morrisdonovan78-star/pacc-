@@ -56,6 +56,9 @@ $breaks = @(
   @{ name = 'accepted challenge never sent'; edits = @(, @('if i.state == ''accepted'' then inv[#inv + 1]', 'if false then inv[#inv + 1]')) },
   @{ name = 'live not passed on'; edits = @(, @('tellBoth(inv, ''live''); invites[id] = nil', 'invites[id] = nil')) },
   @{ name = 'called off not passed on'; edits = @(, @('tellBoth(inv, ''cancelled'', {', '(function() end)(inv, ''cancelled'', {')) },
+  @{ name = 'higher health wins'; edits = @(, @('math.min(bt.a.maxHealth, bt.b.maxHealth)', 'math.max(bt.a.maxHealth, bt.b.maxHealth)')) },
+  @{ name = 'silly health accepted'; edits = @(, @('if h and h >= B.minFightHealth and h <= B.maxFightHealth then', 'if h then')) },
+  @{ name = 'snakepot name not cleaned'; edits = @(, @('local n = tostring(v or ''''):gsub(''[%c<>]'', ''''):sub(1, 24)', 'local n = tostring(v or ''''):sub(1, 24)')) },
   @{ name = 'round result not shown'; edits = @(, @("TriggerClientEvent('battles:roundover', bt[side].id,", "(function() end)(bt[side].id,")) }
 )
 if ($Only.Count) { $breaks = @($breaks | Where-Object { $Only -contains $_.name }) }

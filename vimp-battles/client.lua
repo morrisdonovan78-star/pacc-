@@ -21,6 +21,16 @@ local fighting = nil      -- the current round's data while in a battle
 local inFight = false     -- this player is one of a battle's two fighters (from hello to the end)
 local oppId = nil         -- the opponent's server id
 local onFightStart = function() end   -- set below: closes the challenge menu if it is open
+local keepGunFor, keepGunTold = nil, false   -- the fight gun, kept in hand from parking to the end
+local ownMaxHealth = nil  -- this player's own full health, put back when the battle ends
+
+-- What this game says when ready: its player's full health (the server gives both fighters the lower one).
+local function readyInfo()
+    local ped = PlayerPedId()
+    local h = call('GetEntityMaxHealth', ped) or call('GetPedMaxHealth', ped)
+    if h and h > 0 and not ownMaxHealth then ownMaxHealth = h end
+    return { maxHealth = ownMaxHealth or h }
+end
 
 -- ---- arriving ------------------------------------------------------------------------------------------------
 -- The server says hello until this game answers ready (the first one can arrive before this script runs).
@@ -28,8 +38,8 @@ local helloWaiting, readySent = false, false
 RegisterNetEvent('battles:hello', function(info)
     inFight = true
     onFightStart()
-    ui({ kind = 'hello', opponent = info.opponent, money = info.money })
-    if readySent then TriggerServerEvent('battles:ready') return end
+    ui({ kind = 'hello', opponent = info.opponent, myName = info.myName, money = info.money })
+    if readySent then TriggerServerEvent('battles:ready', readyInfo()) return end
     if helloWaiting then return end
     helloWaiting = true
     CreateThread(function()
@@ -44,7 +54,7 @@ RegisterNetEvent('battles:hello', function(info)
             Wait(250)
         end
         helloWaiting, readySent = false, true
-        TriggerServerEvent('battles:ready')
+        TriggerServerEvent('battles:ready', readyInfo())
     end)
 end)
 
@@ -218,14 +228,19 @@ end
 RegisterNetEvent('battles:park', function(p)
     inFight = true
     CreateThread(function()
-        placeAt(p.spawn)
-        ui({ kind = 'waiting', opponent = p.opponent, money = p.money })
+        local ped = placeAt(p.spawn)
+        -- The fight gun from the start, in hand while waiting too.
+        if p.weapon then
+            keepGunFor = p.weapon
+            local ok, why = pcall(GiveWeaponToPed, ped, p.weapon, p.ammo or 250)
+            if not ok then print(('battles: the fight weapon was not given while waiting: %s'):format(tostring(why))) end
+        end
+        ui({ kind = 'waiting', opponent = p.opponent, myName = p.myName, money = p.money })
     end)
 end)
 
 -- Keeps the fight gun in hand for the whole fight (a saved game still carries its own guns, and VI-MP gives
 -- scripts no way to take them away). If the game will not switch, the server's warning still gives time.
-local keepGunFor, keepGunTold = nil, false
 CreateThread(function()
     while true do
         if keepGunFor then
@@ -250,12 +265,15 @@ RegisterNetEvent('battles:round', function(r)
     CreateThread(function()
         local ped = placeAt(r.spawn)
         -- Same health and the same gun for both.
-        local max = call('GetEntityMaxHealth', ped) or call('GetPedMaxHealth', ped)
+        -- The same full health for both (the server sends the lower of the two), and no health coming back mid-round.
+        -- GTA VI has no armour function at all, so armour can be neither set nor read.
+        local max = r.health or call('GetEntityMaxHealth', ped) or call('GetPedMaxHealth', ped)
+        if r.health then call('SetEntityMaxHealth', ped, r.health); call('SetPedMaxHealth', ped, r.health) end
         if max and max > 0 then call('SetEntityHealth', ped, max) end
-        call('SetPedArmour', ped, 0)
+        call('SetPlayerHealthRechargeMultiplier', PlayerId(), 0.0)
         local ok, why = GiveWeaponToPed(ped, r.weapon, r.ammo)
         if not ok then print(('battles: the fight weapon was not given: %s'):format(tostring(why))) end
-        ui({ kind = 'round', round = r.round, me = r.me, them = r.them, opponent = r.opponent, money = r.money })
+        ui({ kind = 'round', round = r.round, me = r.me, them = r.them, opponent = r.opponent, myName = r.myName, money = r.money })
         local shown = nil
         while true do
             local left = fightAt - GetGameTimer()
@@ -285,7 +303,12 @@ local trackTo = nil
 RegisterNetEvent('battles:over', function(result, side, money)
     keepGunFor, fighting, inFight, oppId, trackTo = nil, nil, false, nil, nil
     pcall(voiceTo, nil)
-    FreezeEntityPosition(PlayerPedId(), false)
+    local ped = PlayerPedId()
+    FreezeEntityPosition(ped, false)
+    -- This player's own full health and health coming back, as before the battle.
+    if ownMaxHealth then call('SetEntityMaxHealth', ped, ownMaxHealth); call('SetPedMaxHealth', ped, ownMaxHealth); call('SetEntityHealth', ped, ownMaxHealth) end
+    ownMaxHealth = nil
+    call('SetPlayerHealthRechargeMultiplier', PlayerId(), 1.0)
     ui({ kind = 'over', result = result, side = side, money = money })
 end)
 
@@ -453,6 +476,8 @@ RegisterCommand('battles_menu', function() if menuOpen then closeMenu() else ope
 RegisterKeyMapping('battles_menu', 'Online Battles: challenge a player', 'keyboard', B.invite.key)
 
 RegisterNUICallback('close', function(_, cb) closeMenu(); cb('ok') end)
+-- Back to the phone (vimp-phone), on the app it was showing.
+RegisterNUICallback('phone', function(_, cb) closeMenu(); TriggerEvent('phone:open'); cb('ok') end)
 RegisterNUICallback('challenge', function(d, cb)
     TriggerServerEvent('battles:invite', { to = tonumber(d.to), usd = tonumber(d.usd) })
     cb('ok')
