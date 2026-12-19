@@ -59,6 +59,7 @@ $breaks = @(
   @{ name = 'round result not shown'; edits = @(, @("TriggerClientEvent('battles:roundover', bt[side].id,", "(function() end)(bt[side].id,")) }
 )
 if ($Only.Count) { $breaks = @($breaks | Where-Object { $Only -contains $_.name }) }
+if ($Only.Count -and $breaks.Count -ne $Only.Count) { throw "-Only named $($Only.Count) break(s) but $($breaks.Count) matched: check the names (run with -Command so the list is a list)" }
 $survived = 0
 try {
   foreach ($b in $breaks) {
