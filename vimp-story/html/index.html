@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; background: transparent; font-family: 'Segoe UI', Arial, sans-serif; overflow: hidden; color: #fff; }
+  * { box-sizing: border-box; }
+  .hide { display: none !important; }
+  :root { --blue: #6c8cff; --green: #19e68c; --red: #ff4b5c; --gold: #ffcf33; --panel: rgba(8, 10, 18, .88); }
+
+  #menu { position: fixed; right: 40px; top: 50%; transform: translateY(-50%); width: 440px; max-height: 84vh; display: flex; flex-direction: column;
+          background: var(--panel); border-radius: 22px; border: 1px solid rgba(255,255,255,.08); box-shadow: 0 20px 70px rgba(0,0,0,.6);
+          overflow: hidden; animation: fromright .3s ease-out; }
+  .hd { padding: 18px 22px 10px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .hd .t { font-size: 13px; letter-spacing: 3px; font-weight: 900; color: var(--blue); flex: 1; }
+  .back { background: rgba(255,255,255,.08); border: 0; color: #c9cfdb; border-radius: 10px; padding: 7px 12px; font-weight: 800; cursor: pointer; }
+  .back:hover { background: rgba(255,255,255,.16); color: #fff; }
+  .x { background: none; border: 0; color: #9aa3b5; font-size: 26px; cursor: pointer; line-height: 1; }
+  .sec { padding: 4px 22px 14px; overflow-y: auto; }
+  .lbl { font-size: 11px; letter-spacing: 2px; color: #9aa3b5; font-weight: 800; margin: 8px 0 8px; }
+  .intro { font-size: 13.5px; color: #c3c9d6; line-height: 1.5; padding: 0 22px 6px; }
+  .pl { padding: 12px 14px; border-radius: 14px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.05); margin-bottom: 8px; }
+  .pl .n { font-weight: 800; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+  .pl .tag { font-size: 10.5px; letter-spacing: 1.5px; font-weight: 900; color: var(--blue); background: rgba(108,140,255,.12); padding: 2px 7px; border-radius: 6px; }
+  .pl .row { display: flex; gap: 8px; margin-top: 10px; }
+  .btn { flex: 1; padding: 10px 8px; border-radius: 11px; border: 0; font-weight: 900; font-size: 13.5px; cursor: pointer; color: #fff; background: rgba(255,255,255,.09); }
+  .btn.main { background: var(--blue); color: #fff; }
+  .btn:hover { filter: brightness(1.12); }
+  .btn small { display: block; font-weight: 600; font-size: 11px; opacity: .8; margin-top: 2px; }
+  .empty { color: #8b93a6; font-size: 14px; padding: 16px 4px; text-align: center; }
+  .story { display: flex; justify-content: space-between; padding: 9px 12px; border-radius: 10px; background: rgba(108,140,255,.07); margin-bottom: 6px; font-size: 14px; }
+  .story .w { color: #9aa3b5; font-size: 12.5px; }
+  .stat { margin: 4px 22px 12px; padding: 12px 14px; border-radius: 14px; background: rgba(255,207,51,.08); border: 1px solid rgba(255,207,51,.3); font-size: 14px; }
+  .stat.bad { background: rgba(255,75,92,.08); border-color: rgba(255,75,92,.35); }
+  .stat.ok { background: rgba(25,230,140,.08); border-color: rgba(25,230,140,.35); }
+  .foot { font-size: 11.5px; color: #7f879a; padding: 10px 22px 16px; line-height: 1.5; border-top: 1px solid rgba(255,255,255,.06); }
+
+  #inv, #going { position: fixed; top: 28px; left: 50%; transform: translateX(-50%); width: 440px; padding: 18px 20px; border-radius: 18px;
+                 background: var(--panel); border: 1px solid rgba(108,140,255,.5); box-shadow: 0 14px 50px rgba(0,0,0,.6); animation: dropx .3s ease-out; }
+  #inv .h, #going .h { font-size: 12px; letter-spacing: 2.5px; color: var(--blue); font-weight: 900; }
+  #inv .n, #going .n { font-size: 22px; font-weight: 900; margin: 6px 0 2px; }
+  #inv .s, #going .s { color: #c3c9d6; font-size: 14.5px; line-height: 1.45; }
+  #inv .k { display: inline-block; background: #fff; color: #000; border-radius: 6px; padding: 1px 8px; font-weight: 900; margin: 0 2px; }
+  #inv .bar { height: 4px; border-radius: 4px; background: rgba(255,255,255,.1); margin-top: 14px; overflow: hidden; }
+  #inv .bar i { display: block; height: 100%; background: var(--blue); transition: width 1s linear; }
+  #going .spin { width: 18px; height: 18px; border-radius: 50%; border: 3px solid rgba(108,140,255,.25); border-top-color: var(--blue);
+                 display: inline-block; vertical-align: -3px; margin-right: 8px; animation: spin 1s linear infinite; }
+  #going.stuck { border-color: rgba(255,207,51,.5); }
+  @keyframes fromright { from { transform: translate(40px, -50%); opacity: 0 } to { transform: translate(0, -50%); opacity: 1 } }
+  @keyframes dropx { from { transform: translate(-50%, -24px); opacity: 0 } to { transform: translate(-50%, 0); opacity: 1 } }
+  @keyframes spin { to { transform: rotate(360deg) } }
+</style></head><body>
+
+<div id="menu" class="hide">
+  <div class="hd"><button class="back" id="toPhone">← Phone</button><span class="t">CO-OP STORY</span><button class="x" id="close">×</button></div>
+  <div class="intro">Play the story with someone on the server. One of you is Jason, the other Lucia; missions and cutscenes are shared.</div>
+  <div id="st" class="stat hide"></div>
+  <div id="incoming" class="stat hide"></div>
+  <div class="sec">
+    <div class="lbl">PLAYERS ONLINE</div>
+    <div id="who"><div class="empty">Looking…</div></div>
+    <div id="mineBox" class="hide"><div class="lbl">YOUR CO-OP STORIES</div><div id="mine"></div></div>
+  </div>
+  <div class="foot">Both games close and reopen in story mode, already connected. Your own story save is put back afterwards.
+    A co-op story is kept on snakepot, so either of you can start it next time.</div>
+</div>
+
+<div id="inv" class="hide">
+  <div class="h">CO-OP STORY INVITE</div>
+  <div class="n" id="invName"></div>
+  <div class="s" id="invWhat"></div>
+  <div class="s" style="margin-top:8px">Press <span class="k" id="invKey">K</span> to answer.</div>
+  <div class="bar"><i id="invBar" style="width:100%"></i></div>
+</div>
+
+<div id="going" class="hide">
+  <div class="h">CO-OP STORY</div>
+  <div class="n" id="goName"></div>
+  <div class="s" id="goWhat"></div>
+</div>
+
+<script>
+  const RES = (typeof GetParentResourceName === 'function' && GetParentResourceName()) || 'vimp-story';
+  const post = (name, body) => fetch('https://' + RES + '/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }).catch(() => {});
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  let menuOpen = false, incoming = null, invTimer = null;
+  const ago = (t) => { if (!t) return ''; const d = Math.max(0, Date.now() / 1000 - t); return d < 3600 ? Math.max(1, Math.round(d / 60)) + ' min ago' : d < 86400 ? Math.round(d / 3600) + ' h ago' : Math.round(d / 86400) + ' days ago'; };
+
+  function status(text, cls) { const e = $('st'); if (!text) return e.classList.add('hide'); e.className = 'stat ' + (cls || ''); e.textContent = text; }
+  function drawIncoming() {
+    const e = $('incoming');
+    if (!incoming) return e.classList.add('hide');
+    e.className = 'stat ok';
+    e.innerHTML = '<b>' + esc(incoming.name) + '</b> invites you to ' + (incoming.mode === 'mine' ? 'join <b>their story</b>.' : 'your <b>co-op story</b> together.') +
+      '<div class="pl row" style="display:flex;gap:8px;margin:10px 0 0;padding:0;background:none;border:0">' +
+      '<button class="btn main" id="yes">Play</button><button class="btn" id="no">No thanks</button></div>';
+    $('yes').onclick = () => { post('answer', { id: incoming.id, yes: true }); incoming = null; drawIncoming(); hideInv(); status('Starting…', 'ok'); };
+    $('no').onclick = () => { post('answer', { id: incoming.id, yes: false }); incoming = null; drawIncoming(); hideInv(); };
+  }
+  function hideInv() { $('inv').classList.add('hide'); clearInterval(invTimer); }
+  function drawWho(list) {
+    const box = $('who'); box.innerHTML = '';
+    if (!list.length) { box.innerHTML = '<div class="empty">Nobody else is on the server right now.</div>'; return; }
+    for (const p of list) {
+      const d = document.createElement('div'); d.className = 'pl';
+      d.innerHTML = '<div class="n">' + esc(p.name) + (p.together ? '<span class="tag">YOUR CO-OP STORY</span>' : '') + '</div>' +
+        '<div class="row"><button class="btn main" data-m="pair">Co-op story<small>' + (p.together ? 'carry on where you left off' : 'a new story, saved for you two') + '</small></button>' +
+        '<button class="btn" data-m="mine">Join my story<small>they join your own save</small></button></div>';
+      d.querySelectorAll('button').forEach((b) => b.onclick = () => { post('invite', { to: p.id, mode: b.dataset.m }); status('Inviting ' + p.name + '…'); });
+      box.appendChild(d);
+    }
+  }
+  function drawMine(list) {
+    $('mineBox').classList.toggle('hide', !list.length);
+    $('mine').innerHTML = list.map((s) => '<div class="story"><span>Story with <b>' + esc(s.friend) + '</b></span><span class="w">' + ago(s.last) + '</span></div>').join('');
+  }
+  function going(m, stuck) {
+    const e = $('going'); e.classList.remove('hide'); e.classList.toggle('stuck', !!stuck);
+    $('goName').textContent = 'With ' + (m.friend || 'your friend');
+    $('goWhat').innerHTML = stuck
+      ? 'Your game did not close by itself: your Online Battles setup is older than co-op story. Get the new setup on snakepot.com, then invite again.'
+      : '<span class="spin"></span>' + (m.mode === 'mine' ? (m.role === 'host' ? 'They are joining your story.' : 'You are joining their story.') : 'Your co-op story.') +
+        ' The game closes and reopens in story mode, already connected. ' + (m.role === 'host' ? 'You are the host.' : '');
+  }
+
+  window.addEventListener('message', (ev) => {
+    const m = ev.data || {};
+    if (m.kind === 'menu') {
+      menuOpen = !!m.open; $('menu').classList.toggle('hide', !menuOpen);
+      if (menuOpen) { status(''); if (m.incoming) incoming = m.incoming; drawIncoming(); }
+    }
+    if (m.kind === 'who') drawWho(m.list || []);
+    if (m.kind === 'mine') drawMine(m.list || []);
+    if (m.kind === 'state') {
+      const s = m.s || {};
+      if (s.state === 'asked') status('Waiting for ' + s.name + ' to answer…');
+      if (s.state === 'declined') status(s.name + ' said no this time.', 'bad');
+      if (s.state === 'failed') status(s.why || 'That did not work.', 'bad');
+      if (s.state === 'cancelled') { incoming = null; drawIncoming(); hideInv(); }
+    }
+    if (m.kind === 'invited') {
+      const inv = m.invite || {}; incoming = inv; drawIncoming();
+      $('invName').textContent = inv.name;
+      $('invWhat').textContent = inv.mode === 'mine' ? 'wants you to join their story.' : 'wants to play your co-op story together.';
+      $('invKey').textContent = m.key || 'K';
+      const total = (inv.seconds || 60), end = Date.now() + total * 1000;
+      $('inv').classList.remove('hide'); clearInterval(invTimer);
+      invTimer = setInterval(() => { const left = end - Date.now(); $('invBar').style.width = Math.max(0, left / (total * 10)) + '%';
+        if (left <= 0) { hideInv(); incoming = null; drawIncoming(); } }, 250);
+    }
+    if (m.kind === 'going') { hideInv(); going(m); }
+    if (m.kind === 'stuck') going({}, true);
+  });
+  $('close').onclick = () => post('close');
+  $('toPhone').onclick = () => post('phone');
+  document.addEventListener('keydown', (e) => { if (menuOpen && e.key === 'Escape') post('close'); });
+</script>
+</body></html>
