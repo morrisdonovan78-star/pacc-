@@ -1,7 +1,7 @@
 -- TEST ONLY. Never shipped: the fxmanifest used for this run lists it before server.lua, so the real story script
 -- runs unchanged against fake players, and the checks read the same data/grants.json snakepot's api/story.js reads.
 -- Run: scripts/test-story-lua.ps1
-Story.inviteSeconds = 2
+Story.inviteSeconds = 4
 Story.inviteCooldown = 1
 
 local P, nextId, files, H, sent = {}, 100, {}, {}, {}
@@ -95,7 +95,7 @@ CreateThread(function()
     Wait(1100)
     as(D, 'story:invite', { to = C, mode = 'pair' })
     local late = last('story:invited', C).data.id
-    Wait(3100)
+    Wait(5100)
     as(C, 'story:answer', { id = late, yes = true })
     check('5 an invite past its time starts nothing', count('story:go') == goes and last('story:state', C).data.state == 'failed')
 
