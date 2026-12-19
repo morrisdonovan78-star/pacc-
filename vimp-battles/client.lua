@@ -167,8 +167,6 @@ end)
 -- tunnel below it); check a body-sized space there is empty (no lounger, chair, bin, car, wall or tree), else step
 -- to the nearest empty point within 5 m (the server expects each fighter within 6 m of their point); let the body
 -- settle onto the floor; only then freeze. Every step is written to the VI-MP log as "battles: place ...".
-local CLEAR_FLAGS = 1 + 2 + 16 + 256   -- the map, vehicles, objects, plants
-local shapeTests = true                -- off after the first answer that is not understood (then floor only)
 local function plog(fmt, ...) print(('battles: place ' .. fmt):format(...)) end
 
 local function waitForCollision(ped, x, y, z)
@@ -206,26 +204,19 @@ end
 
 -- Is a standing body's space at (x, y) on floor gz empty? The capsule runs from knee height to above the head, so
 -- the floor itself is not hit but a seat, a table, a car or a wall is. nil = the test could not be run.
-local function bodySpaceClear(x, y, gz, ped)
-    if not shapeTests then return nil end
-    local ok, h = pcall(StartShapeTestCapsule, x, y, gz + 0.55, x, y, gz + 1.85, 0.42, CLEAR_FLAGS, ped, 7)
-    if not ok or type(h) ~= 'number' then
-        shapeTests = false; plog('shape test unavailable (%s): floor only', tostring(h)); return nil
-    end
-    for _ = 1, 20 do
-        local ok2, status, hit, endc, normal, ent = pcall(GetShapeTestResult, h)
-        if not ok2 or type(status) ~= 'number' then
-            shapeTests = false; plog('shape test answer not understood (%s): floor only', tostring(status)); return nil
+-- Body space: the floor is level (within levelTolerance) at the point and at 4 points 0.4 m around it, so a chair, a
+-- lounger, a table edge or a step is not taken for open ground. Only the ground-height probe is used: the game's
+-- capsule collision test (StartShapeTestCapsule) froze the whole game here on larp 0.7.0, so it is never called.
+local function bodySpaceClear(x, y, gz)
+    for k = 0, 3 do
+        local a = k * math.pi / 2
+        local g = floorAt(x + math.cos(a) * 0.4, y + math.sin(a) * 0.4, gz)
+        if not g or math.abs(g - gz) > 0.3 then
+            plog('not level at %.1f %.1f (%s vs %.2f)', x, y, g and ('%.2f'):format(g) or 'no floor', gz)
+            return false
         end
-        if status == 2 then
-            local blocked = hit == true or hit == 1
-            if blocked then plog('blocked at %.1f %.1f (%s)', x, y, tostring(ent)) end
-            return not blocked
-        end
-        if status == 0 then return nil end
-        Wait(0)
     end
-    return nil
+    return true
 end
 
 -- The nearest point within 5 m of (x, y) that has a floor close to z and an empty body space.
@@ -240,7 +231,7 @@ local function findOpenSpot(x, y, z, ped)
             local gz = floorAt(px, py, z)
             if gz then
                 firstFloor = firstFloor or { px, py, gz }
-                local clear = bodySpaceClear(px, py, gz, ped)
+                local clear = bodySpaceClear(px, py, gz)
                 if clear ~= false then return px, py, gz, clear == true and 'clear' or 'floor only' end
             end
         end
