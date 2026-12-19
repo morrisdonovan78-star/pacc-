@@ -104,6 +104,19 @@ local function floorAt(x, y, z)
     return nil
 end
 
+-- When the spot's height is off (the fight spots were set from coordinates, not checked in the game): the surface
+-- nearest that height within 15 m either way, looked for from higher up. Every answer is logged.
+local function floorWide(x, y, z)
+    local best, seen = nil, {}
+    for _, from in ipairs({ z + 8.0, z + 15.0, z + 30.0, 1000.0 }) do
+        local ok, gz = GetGroundZFor_3dCoord(x, y, from)
+        seen[#seen + 1] = ('%.0f:%s'):format(from, ok and ('%.2f'):format(gz) or '-')
+        if ok and gz and gz ~= 0.0 and math.abs(gz - z) < 15.0 and (not best or math.abs(gz - z) < math.abs(best - z)) then best = gz end
+    end
+    plog('wide floor search at %.1f %.1f: %s', x, y, table.concat(seen, ' '))
+    return best
+end
+
 -- Is a standing body's space at (x, y) on floor gz empty? The capsule runs from knee height to above the head, so
 -- the floor itself is not hit but a seat, a table, a car or a wall is. nil = the test could not be run.
 local function bodySpaceClear(x, y, gz, ped)
@@ -146,6 +159,16 @@ local function findOpenSpot(x, y, z, ped)
         end
     end
     if firstFloor then return firstFloor[1], firstFloor[2], firstFloor[3], 'nothing clear within 5 m' end
+    -- No floor near the spot's height anywhere around it: the same rings, the floor nearest that height within 15 m.
+    for _, ring in ipairs(rings) do
+        local r, n = ring[1], math.min(ring[2], 4)
+        for k = 0, n - 1 do
+            local a = (k / n) * 2 * math.pi
+            local px, py = x + math.cos(a) * r, y + math.sin(a) * r
+            local gz = floorWide(px, py, z)
+            if gz and bodySpaceClear(px, py, gz, ped) ~= false then return px, py, gz, 'floor away from the spot height' end
+        end
+    end
     return x, y, nil, 'no floor found'
 end
 
@@ -173,8 +196,16 @@ local function placeAt(sp)
         end
         FreezeEntityPosition(ped, true)
     else
-        -- No floor near the spot's height: stand above the point rather than inside it, and say so.
-        SetEntityCoords(ped, x, y, z + 1.2)
+        -- No floor found at all: let the body drop onto whatever is under it (the world's collision has loaded by
+        -- now), then hold it there. Never frozen in the air.
+        FreezeEntityPosition(ped, false)
+        local t0 = GetGameTimer()
+        while GetGameTimer() - t0 < 4000 do
+            Wait(100)
+            if GetGameTimer() - t0 > 500 and not call('IsPedFalling', ped) then break end
+        end
+        FreezeEntityPosition(ped, true)
+        how = 'dropped onto what is below'
     end
     local c = GetEntityCoords(ped)
     plog('%s at %.1f %.1f %.1f (asked %.1f %.1f %.1f, moved %.1f m, collision %s in %d ms, floor %s)',
